@@ -92,7 +92,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
       assert(r, sel + " has a rule");
       assert.strictEqual(r.decl.background, "var(--accent)"); assert(/^#fff(fff)?$/i.test(r.decl.color));
     }
-    const accent = /--accent:\s*(#[0-9a-f]{6})/i.exec(CSS)[1];
+    const accent = /--blue:\s*(#[0-9a-f]{6})/i.exec(CSS)[1];
     const [r, g, b] = [1, 3, 5].map(i => parseInt(accent.slice(i, i + 2), 16));
     assert(b > r + 60 && b > g + 40, accent + " is a blue");
     assert(contrast("#ffffff", accent) >= 4.5, "white text on the highlight is readable");
