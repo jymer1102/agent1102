@@ -477,6 +477,18 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(!/localStorage|<script>/.test(cb), "no inline script");
     assert((await fetch(BASE + "/js/oauth-callback.js")).status === 200);
   });
+  await t("a missing page shows the 404 page (real 404 status, no inline script, button goes back to the site); other misses stay plain 404s", async () => {
+    const r = await fetch(BASE + "/no/such/page", { headers: { Accept: "text/html,application/xhtml+xml" } });
+    assert.strictEqual(r.status, 404);
+    const html = await r.text();
+    assert(/<h1[^>]*>404<\/h1>/.test(html), "the 404 page");
+    assert(/<a href="https:\/\/agent1102\.jymer1102\.com\/" class="submit-btn">/.test(html), "the button returns to the site");
+    assert(!/<script>/.test(html), "no inline script (the site's policy would block it)");
+    for (const f of ["/404.css", "/js/404.js", "/js/404-theme.js"]) assert.strictEqual((await fetch(BASE + f)).status, 200, f);
+    const other = await fetch(BASE + "/no/such/file.js"); // no "Accept: text/html": scripts, images and API calls
+    assert.strictEqual(other.status, 404);
+    assert(!/<h1/.test(await other.text()), "not the page");
+  });
   await t("CORS: other websites can't read answers; this site and localhost can", async () => {
     const evil = await send("GET", "/ping", { headers: { Origin: "https://evil.example" } });
     assert.strictEqual(evil.headers.get("access-control-allow-origin"), null);
