@@ -1,9 +1,17 @@
 :root {
+  /* ============================================================
+     THEME COLOUR — the ONE place to change the app's blue.
+     Every blue accent (buttons, links, text, borders, border glow, cursor glow, caret glow,
+     title gradient, text selection, badges, toasts) is built from this value.
+     ============================================================ */
+  --blue:#4faafe;
+
   --bg-blur:10px; /* background image blur */
   --bg:#0a0a0c; --raised:#111116; --surface:#131318; --surface2:#17171d;
-  --border:rgba(255,255,255,0.07); --border-hover:rgba(30,86,224,0.85);
+  --border:rgba(255,255,255,0.07); --border-hover:color-mix(in srgb, var(--blue) 85%, transparent);
   --text:#f7f7f7; --text-muted:#a3a3ac;
-  --accent:#1E56E0; --accent-bright:#4FA9FF; --accent-glow:rgba(30,86,224,0.35);
+  /* derived from --blue: don't put colours here, edit --blue above */
+  --accent:var(--blue); --accent-bright:var(--blue); --accent-glow:color-mix(in srgb, var(--blue) 35%, transparent);
   --ai-bg:#17171d;
   /* Text/icon colour on red (danger) buttons: the dark theme's own dark colour on dark, white on light (see .light below) */
   --on-danger:#0a0a0c;
@@ -15,9 +23,9 @@
 /* Light theme (body and html both get .light) */
 .light {
   --bg:#f4f5f8; --raised:#ffffff; --surface:#ffffff; --surface2:#edeff3;
-  --border:rgba(10,10,12,0.09); --border-hover:rgba(30,86,224,0.85);
+  --border:rgba(10,10,12,0.09);
   --text:#15151a; --text-muted:#46464f;
-  --accent-bright:#145dc7; --ai-bg:#edeff3;
+  --ai-bg:#edeff3;
   --on-danger:#ffffff;
   --card-bg:#ecedf1; --card-border:#d6d8de; --card-inset:#e0e2e8;
 }
@@ -192,8 +200,8 @@ button:disabled { opacity:0.5; cursor:var(--cur-unavailable); }
 body {
   background-color:var(--bg)!important;
   background-image:
-    radial-gradient(circle at 15% 0%, rgba(30,86,224,0.08), transparent 40%),
-    radial-gradient(circle at 85% 20%, rgba(30,86,224,0.05), transparent 35%);
+    radial-gradient(circle at 15% 0%, color-mix(in srgb, var(--blue) 8%, transparent), transparent 40%),
+    radial-gradient(circle at 85% 20%, color-mix(in srgb, var(--blue) 5%, transparent), transparent 35%);
   background-attachment:fixed;
   padding:0; height:100vh; height:100dvh;
 }
@@ -274,7 +282,7 @@ button:not(:disabled):not(.auth-toggle):not(.flashcard):not(.cmd-item):hover, .g
 .auth-box:focus-within::before, .modal-box:focus-within::before { opacity:1; }
 .auth-box:hover, .modal-box:hover, .code-block:hover, .chart-block:hover, .study-block:hover,
 .link-card:hover, .user .msg:hover, .auth-box:focus-within, .modal-box:focus-within {
-  border-color:var(--border-hover); box-shadow:0 0 25px rgba(30,86,224,0.35);
+  border-color:var(--border-hover); box-shadow:0 0 25px var(--accent-glow);
 }
 .code-block:hover { border-top-color:var(--lang-color, var(--border-hover)); }
 
@@ -288,7 +296,7 @@ header::before, #input-area::before, #sidebar::before {
   opacity:0; transition:opacity 0.35s var(--ease);
 }
 header:hover::before, #input-area:hover::before, #sidebar:hover::before { opacity:1; }
-header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hover); box-shadow:0 0 25px rgba(30,86,224,0.35); }
+header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hover); box-shadow:0 0 25px var(--accent-glow); }
 
 /* ============================================================
    CARET GLOW: soft blue halo that follows the typing caret (js/glow.js)
@@ -386,7 +394,7 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 
 .msg-actions { display:flex; gap:0.35rem; padding:0 0.15rem; }
 .msg-action-btn { min-width:30px; height:28px; display:inline-flex; align-items:center; justify-content:center; }
-.msg-action-btn.speaking, .msg-action-btn.speaking i { color:#4f8cff!important; }
+.msg-action-btn.speaking, .msg-action-btn.speaking i { color:var(--accent)!important; }
 
 /* Markdown typography (the global reset removes default margins) */
 .ai-text > *:first-child { margin-top:0; }
@@ -398,8 +406,7 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 .ai-text li { margin:0.2rem 0; }
 .ai-text blockquote { margin:0.75rem 0; padding:0.25rem 0 0.25rem 0.9rem; border-left:3px solid rgba(127,127,127,0.5); color:var(--text-muted); }
 .ai-text hr { border:none; border-top:1px solid rgba(127,127,127,0.35); margin:1rem 0; }
-.ai-text a { color:#6ea8ff; }
-.light .ai-text a { color:#1a5fd0; }
+.ai-text a { color:var(--accent); }
 .ai-text :not(pre) > code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.88em; padding:0.12em 0.4em; border-radius:6px; background:rgba(127,127,127,0.22); }
 
 /* Tables: scroll horizontally instead of squeezing/wrapping words on narrow screens */
@@ -737,7 +744,7 @@ header[data-touch-glow]::before, #input-area[data-touch-glow]::before, #sidebar[
 .auth-box[data-touch-glow], .modal-box[data-touch-glow], .code-block[data-touch-glow], .chart-block[data-touch-glow],
 .study-block[data-touch-glow], .link-card[data-touch-glow], .user .msg[data-touch-glow],
 header[data-touch-glow], #input-area[data-touch-glow], #sidebar[data-touch-glow] {
-  border-color:var(--border-hover); box-shadow:0 0 25px rgba(30,86,224,0.35);
+  border-color:var(--border-hover); box-shadow:0 0 25px var(--accent-glow);
 }
 
 /* Rename chat (pencil in the sidebar + the inline name box) */
@@ -779,11 +786,10 @@ header[data-touch-glow], #input-area[data-touch-glow], #sidebar[data-touch-glow]
    ============================================================ */
 .light.bg-on .msg-wrap.ai {
   --text:#f7f7f7; --text-muted:#c9c9d1; --border:rgba(255,255,255,0.14);
-  --raised:#111116; --surface:#131318; --surface2:#17171d; --ai-bg:#17171d; --accent-bright:#4FA9FF;
+  --raised:#111116; --surface:#131318; --surface2:#17171d; --ai-bg:#17171d;
   --card-bg:#141417; --card-border:#2b2b30; --card-inset:#1d1d22;
 }
 /* the few places that hard-code a light-theme colour (found by searching for ".light" above) */
-.light.bg-on .ai-text a { color:#6ea8ff; }
 .light.bg-on .msg-content-body th, .light.bg-on .msg-content-body td { border-color:rgba(255,255,255,0.14); }
 .light.bg-on .msg-content-body th { background:rgba(255,255,255,0.06); }
 .light.bg-on .chart-error-msg, .light.bg-on .math-error { color:#ff6b6d; }
@@ -903,9 +909,9 @@ header[data-touch-glow], #input-area[data-touch-glow], #sidebar[data-touch-glow]
 .key-title { display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap; }
 .badge-suggested {
   display:inline-block; padding:0.12rem 0.6rem; border-radius:999px; font-size:0.74rem; font-weight:700; letter-spacing:0.03em;
-  color:var(--accent-bright); background:rgba(30,86,224,0.18); border:1px solid rgba(79,169,255,0.5);
+  color:var(--accent-bright); background:color-mix(in srgb, var(--blue) 18%, transparent); border:1px solid color-mix(in srgb, var(--blue) 50%, transparent);
 }
-.light .badge-suggested { background:rgba(30,86,224,0.12); border-color:rgba(20,93,199,0.45); }
+.light .badge-suggested { background:color-mix(in srgb, var(--blue) 12%, transparent); border-color:color-mix(in srgb, var(--blue) 45%, transparent); }
 .key-status { margin:0; font-size:0.85rem; color:var(--text-muted); }
 .key-status.own { color:#2ecc71; font-weight:600; }
 .light .key-status.own { color:#1c8a4c; }
