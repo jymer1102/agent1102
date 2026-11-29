@@ -298,6 +298,14 @@ require("./routes/chats")(ctx);
 require("./routes/admin")(ctx);
 require("./routes/announcements")(ctx);
 
+// --- NOT FOUND ---
+// Nothing above answered. A browser asking for a page gets the 404 page (public/404.html, with the real 404 status, so search
+// engines don't index it); anything else (API calls, images, scripts) just gets a plain 404 from Express.
+app.use((req, res, next) => {
+  if ((req.method !== "GET" && req.method !== "HEAD") || !/text\/html/i.test(req.headers.accept || "")) return next();
+  res.status(404).set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "public", "404.html"), err => err && next(err));
+});
+
 // --- ERROR HANDLER ---
 app.use((err, req, res, next) => {
   if (err.type === "entity.too.large") {
