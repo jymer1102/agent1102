@@ -10,7 +10,7 @@
   "use strict";
 
   const $ = id => document.getElementById(id);
-  const tabs = [...document.querySelectorAll(".settings-tab")];
+  const tabs = [...document.querySelectorAll(".settings-tab:not(.admin-tab)")];
   const pages = { profile: $("page-profile"), ai: $("page-ai"), danger: $("page-danger") };
   const SERVER_DOWN = "I can't reach the server right now. Check your connection and try again.";
   const GENERIC = "Something went wrong. Please try again.";
