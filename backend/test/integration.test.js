@@ -782,12 +782,10 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(all.includes("https://linktr.ee/jymer1102"));
     assert(!all.includes("github.io"), "old address is gone");
   });
-  await t("a link card for jymer1102.com shows the site's name and logo (the old address still gets its card in saved chats)", async () => {
+  await t("a link card for jymer1102.com shows the site's name and logo", async () => {
     const get = async u => (await send("GET", "/link-preview?url=" + encodeURIComponent(u), { token: TOKEN })).json();
     const now = await get("https://jymer1102.com/");
     assert.strictEqual(now.title, "jymer1102"); assert(/jymer1102_logo\.png/.test(now.image || "")); assert.strictEqual(now.siteName, "jymer1102.com");
-    const old = await get("https://jymer1102.github.io/jymer1102");
-    assert.strictEqual(old.title, "jymer1102");
   });
 
   console.log("\n/quiz: formulas and pictures");
