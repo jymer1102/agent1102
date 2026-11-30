@@ -90,12 +90,12 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     for (const sel of ["::selection", "::-moz-selection"]) {
       const r = rulesFor(sel)[0];
       assert(r, sel + " has a rule");
-      assert.strictEqual(r.decl.background, "var(--accent)"); assert(/^#0a0a0c$/i.test(r.decl.color), "dark text, since white on this light blue is under 3:1");
+      assert.strictEqual(r.decl.background, "#4faafe", "literal #4faafe: var() is not reliably read inside ::selection on phones"); assert(/^#0a0a0c$/i.test(r.decl.color), "dark text, since white on this light blue is under 3:1");
     }
     const accent = /--blue:\s*(#[0-9a-f]{6})/i.exec(CSS)[1];
     const [r, g, b] = [1, 3, 5].map(i => parseInt(accent.slice(i, i + 2), 16));
     assert(b > r + 60 && b > g + 40, accent + " is a blue");
-    assert(contrast("#0a0a0c", accent) >= 4.5, "dark text on the highlight is readable");
+    assert.strictEqual(accent.toLowerCase(), "#4faafe"); assert(contrast("#0a0a0c", accent) >= 4.5, "dark text on the highlight is readable");
   });
   await t("light theme, background OFF: replies use the light theme's dark text", () => {
     const light = rulesFor(".light").find(r => r.decl["--text"]);
