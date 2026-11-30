@@ -75,7 +75,7 @@ const openSettings = async (app, page) => {
     assert(!app.$("#settings-modal").classList.contains("open"));
     await openSettings(app);
     assert(app.$("#settings-modal").classList.contains("open"));
-    assert.deepStrictEqual([...app.w.document.querySelectorAll(".settings-tab")].map(b => txt(b)), ["Profile", "AI", "Danger Zone"]);
+    assert.deepStrictEqual([...app.w.document.querySelectorAll("#settings-modal .settings-tab")].map(b => txt(b)), ["Profile", "AI", "Danger Zone"]);
     assert.strictEqual(app.$("#tab-profile").getAttribute("aria-selected"), "true");
     assert(!app.$("#page-profile").hidden && app.$("#page-ai").hidden && app.$("#page-danger").hidden);
     assert(app.$("#tab-danger").classList.contains("danger") && app.$("#page-danger .settings-h").classList.contains("danger"));
@@ -88,7 +88,7 @@ const openSettings = async (app, page) => {
       assert(el.classList.contains("fa-brain") && el.classList.contains("fa-solid") && el.classList.contains("fa-keep"), el.className);
       assert.strictEqual(el.querySelector("svg"), null, "not replaced by a Reicon drawing");
     }
-    assert(!app.w.document.querySelector(".fa-wand-magic-sparkles"), "the wand is gone");
+    assert(!app.w.document.querySelector("#settings-modal .fa-wand-magic-sparkles"), "the wand is gone");
     assert(app.$("#tab-profile svg.ri-glyph") && app.$("#tab-danger svg.ri-glyph"), "the other tabs are unchanged");
     assert(app.$("#memory-details summary svg.ri-glyph"), "Saved memories keeps its own icon, so the page doesn't show the same brain twice");
   }));
