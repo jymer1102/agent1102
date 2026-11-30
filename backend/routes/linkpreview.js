@@ -86,7 +86,7 @@ app.get("/link-preview", needUser, L.linkPreview, async (req, res) => {
     data = { title: "", description: "", image: "", siteName: host };
   }
   const known = KNOWN_PREVIEWS[host];
-  if (known && (host !== "linktr.ee" || /^\/jymer1102\/?$/i.test(u.pathname)) && (host !== "jymer1102.github.io" || /^\/jymer1102\/?$/i.test(u.pathname) || u.pathname === "/") && (host !== "jymer1102.com" || u.pathname === "/" || u.pathname === "")) {
+  if (known && (host !== "linktr.ee" || /^\/jymer1102\/?$/i.test(u.pathname)) && (host !== "jymer1102.com" || u.pathname === "/" || u.pathname === "")) {
     data = { title: data.title || known.title, description: data.description || known.description, image: known.forceImage ? known.image : (data.image || known.image), fallbackImage: known.image, siteName: data.siteName || known.siteName };
   }
   linkPreviewCache.set(key, { at: Date.now(), data, failed });
