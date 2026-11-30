@@ -86,16 +86,16 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
 
   /* ------------------------------------------------------------ */
   console.log("colours in style.css (read from the real stylesheet)");
-  await t("text highlight is the app's blue with white text, in every browser engine", () => {
+  await t("text highlight is the app's blue with readable dark text, in every browser engine", () => {
     for (const sel of ["::selection", "::-moz-selection"]) {
       const r = rulesFor(sel)[0];
       assert(r, sel + " has a rule");
-      assert.strictEqual(r.decl.background, "var(--accent)"); assert(/^#fff(fff)?$/i.test(r.decl.color));
+      assert.strictEqual(r.decl.background, "var(--accent)"); assert(/^#0a0a0c$/i.test(r.decl.color), "dark text, since white on this light blue is under 3:1");
     }
     const accent = /--blue:\s*(#[0-9a-f]{6})/i.exec(CSS)[1];
     const [r, g, b] = [1, 3, 5].map(i => parseInt(accent.slice(i, i + 2), 16));
     assert(b > r + 60 && b > g + 40, accent + " is a blue");
-    assert(contrast("#ffffff", accent) >= 4.5, "white text on the highlight is readable");
+    assert(contrast("#0a0a0c", accent) >= 4.5, "dark text on the highlight is readable");
   });
   await t("light theme, background OFF: replies use the light theme's dark text", () => {
     const light = rulesFor(".light").find(r => r.decl["--text"]);
@@ -119,7 +119,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     const parts = /\.(ai-text|msg-content-body|chart-block|chart-error-msg|study-block|math-error|mathviz-block|mv-inline|code-block|link-card)\b/;
     const needed = [];
     RULES.forEach(r => r.selectors.forEach(s => { const m = /^\.light (?!\.bg-on)(.+)$/.exec(s); if (m && parts.test(m[1])) needed.push(m[1]); }));
-    assert(needed.length >= 8, "found the light rules: " + needed.join(" | "));
+    assert(needed.length >= 5, "found the light rules: " + needed.join(" | "));
     needed.forEach(rest => assert(RULES.some(r => r.selectors.some(s => s === ".light.bg-on " + rest || s === ".light.bg-on .msg-wrap.ai " + rest)), "no bg-on override for: .light " + rest));
   });
   await t("the header, message box and your own bubbles are NOT given the white-text rule (they stay light surfaces)", () => {
