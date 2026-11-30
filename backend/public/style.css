@@ -303,6 +303,8 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
    ============================================================ */
 /* The glow is an inline zero-width element inside an invisible overlay copy of the field (see js/glow.js) */
 .caret-glow-on { caret-color:transparent !important; }
+/* On phones and tablets the native caret also carries the teardrop handle, so keep it (in the app blue) instead of hiding it; the glow is drawn around it */
+@media (pointer:coarse) { .caret-glow-on { caret-color:#4faafe !important; } }
 .caret-overlay {
   position:absolute; pointer-events:none; overflow:hidden; color:transparent;
   z-index:2; margin:0; word-wrap:break-word; overflow-wrap:break-word; background:none; border-style:solid;
@@ -764,13 +766,15 @@ header[data-touch-glow], #input-area[data-touch-glow], #sidebar[data-touch-glow]
 @media (prefers-reduced-motion: reduce) { .history-item-naming { animation:none; } }
 
 /* ============================================================
-   TEXT SELECTION: the app's blue with white text
+   TEXT SELECTION: the app's blue (#4faafe) with near-black (#0a0a0c) text
    (nothing set this before, so each browser's own default highlight was used)
    ============================================================ */
-::selection { background:var(--accent); color:#0a0a0c; }
-::-moz-selection { background:var(--accent); color:#0a0a0c; }
+::selection { background:#4faafe; color:#0a0a0c; }
+::-moz-selection { background:#4faafe; color:#0a0a0c; }
+textarea::selection, input::selection, .msg-content-body ::selection, .code-block ::selection { background:#4faafe; color:#0a0a0c; }
+textarea::-moz-selection, input::-moz-selection { background:#4faafe; color:#0a0a0c; }
 /* the title is gradient-filled (transparent text), so its fill has to be set for the highlighted part to show */
-#header-title::selection, .header-title::selection, .auth-box h1::selection { background:var(--accent); color:#0a0a0c; -webkit-text-fill-color:#0a0a0c; }
+#header-title::selection, .header-title::selection, .auth-box h1::selection { background:#4faafe; color:#0a0a0c; -webkit-text-fill-color:#0a0a0c; }
 
 /* ============================================================
    LIGHT THEME + BACKGROUND PICTURE
