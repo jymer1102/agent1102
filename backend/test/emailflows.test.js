@@ -10,6 +10,8 @@ const { bootApp } = require("./app-harness");
 
 let passed = 0, failed = 0;
 async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " + name); } catch (e) { failed++; console.log("  FAIL " + name + "\n       " + (e && e.message)); } }
+// the sign-in steps also carry this browser's device fields (checked by their own tests below); the older tests compare everything else
+const noDev = ({ deviceToken, trustDevice, ...rest }) => rest;
 async function withApp(opts, fn) {
   const app = await bootApp(opts);
   try { app.w.confirm = () => true; await fn(app); assert.deepStrictEqual(app.errors.map(e => String(e && e.message || e)), [], "the page reported script errors"); }
@@ -57,7 +59,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     fill(app, "#auth-confirm", "different"); app.$("#auth-submit").click(); await app.sleep(30);
     assert(/don't match/.test(txt(app.$("#auth-error")))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50);
-    assert.deepStrictEqual(callsTo(app, "/auth/signup")[0].body, { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", phone: "" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", phone: "" });
   }));
   await t("after sign-up: says a confirmation email was sent, in green, offers to resend it, and opens the 6-digit code window for that address", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
@@ -121,7 +123,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   await t("saving: the new password goes with the LINK's login (not a code), then they are signed in and told", () => withApp({ url: "http://localhost/?reset=1", session: { agent1102_recovery: RECOVERY }, routes: { "/auth/password": () => ok({ ok: true }) } }, async app => {
     fill(app, "#auth-password", "brandnew123"); fill(app, "#auth-confirm", "brandnew123"); app.$("#auth-submit").click(); await app.sleep(120);
     const call = callsTo(app, "/auth/password", "POST")[0];
-    assert.deepStrictEqual(call.body, { password: "brandnew123", confirmPassword: "brandnew123" }, "no code: opening the link was the confirmation");
+    assert.deepStrictEqual(noDev(call.body), { password: "brandnew123", confirmPassword: "brandnew123" }, "no code: opening the link was the confirmation");
     assert.strictEqual(call.headers.Authorization, `Bearer ${RECOVERY_TOKEN}`);
     assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN, "now a normal sign-in");
     assert.strictEqual(app.w.localStorage.getItem("agent1102_refresh_token"), "RECOVERY-REFRESH");
@@ -204,7 +206,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     typeDigits(app, "12345"); await app.sleep(20);
     assert.strictEqual(callsTo(app, "/auth/password").length, 0, "five digits are not sent");
     typeDigits(app, "123456"); await app.sleep(40);
-    assert.deepStrictEqual(callsTo(app, "/auth/password")[0].body, { password: "newpassword1", confirmPassword: "newpassword1", code: "123456" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/password")[0].body), { password: "newpassword1", confirmPassword: "newpassword1", code: "123456" });
     for (const id of ["#profile-password", "#profile-password-confirm"]) assert.strictEqual(app.$(id).value, "", id + " cleared");
     assert(!dialogOpen(app)); assert(/Password changed/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
     assert(app.w.agent1102CodeDialog.verifiedThisSession(), "remembered for this session");
@@ -253,7 +255,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     fill(app, "#profile-password", "another-pass2"); fill(app, "#profile-password-confirm", "another-pass2");
     state.free = true; app.$("#save-password").click(); await app.sleep(40);
     assert(!dialogOpen(app), "no window the second time"); assert.strictEqual(callsTo(app, "/auth/password/code").length, 1, "no second email");
-    assert.deepStrictEqual(callsTo(app, "/auth/password")[1].body, { password: "another-pass2", confirmPassword: "another-pass2" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/password")[1].body), { password: "another-pass2", confirmPassword: "another-pass2" });
     assert(/Password changed/.test(txt(app.$("#profile-msg"))));
     // Supabase insists on a fresh code: the window opens after all
     state.free = false; fill(app, "#profile-password", "third-pass3"); fill(app, "#profile-password-confirm", "third-pass3");
@@ -274,7 +276,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   await t("sign-up code: six digits go to the server with the address and 'signup'; success signs them in and closes the window", () => withApp(signedOut({ routes: {
     "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
     await signUp(app); typeDigits(app, "654321"); await app.sleep(60);
-    assert.deepStrictEqual(callsTo(app, "/auth/verify-code")[0].body, { email: "nia@x.co", code: "654321", type: "signup" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/verify-code")[0].body), { email: "nia@x.co", code: "654321", type: "signup" });
     assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN); assert.strictEqual(app.w.localStorage.getItem("agent1102_refresh_token"), "RT-NEW");
   }));
   await t("sign-up code: a wrong code stays open with the reason; 'Send a new code' re-sends the confirmation email; closing leaves the resend button", () => withApp(signedOut({ routes: {
@@ -289,6 +291,65 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     app.w.document.getElementById("code-dialog-cancel").click(); await app.sleep(10);
     assert(!dialogOpen(app) && shown(app.$("#auth-resend")), "back on the sign-in screen with the resend button");
   }));
+  console.log("\nnew-device sign-in code");
+  const signIn = async app => { fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
+  await t("every sign-in step carries this browser's secret: made once (43 URL-safe characters), kept, and the same each time", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
+    await signIn(app);
+    const first = callsTo(app, "/auth/login")[0].body;
+    assert(/^[A-Za-z0-9_-]{43}$/.test(first.deviceToken), first.deviceToken);
+    assert.strictEqual(first.trustDevice, true, "'Stay signed in' is ticked by default, so the browser is remembered");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_device"), first.deviceToken, "kept in this browser");
+    app.w.document.getElementById("code-dialog-cancel").click(); await app.sleep(10);
+    await signIn(app);
+    assert.strictEqual(callsTo(app, "/auth/login")[1].body.deviceToken, first.deviceToken, "the same secret the second time");
+  }));
+  await t("unticking 'Stay signed in' (a shared computer) tells the server not to remember the browser", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }) } }), async app => {
+    app.$("#auth-stay").checked = false;
+    await signIn(app);
+    assert.strictEqual(callsTo(app, "/auth/login")[0].body.trustDevice, false);
+  }));
+  await t("a new device: the password was right but no session came back, so the code window opens for the account's address, in green", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "Nia@X.co" }) } }), async app => {
+    await signIn(app);
+    assert(dialogOpen(app), "the code window is open");
+    assert(/Confirm it's you/.test(txt(app.w.document.getElementById("code-dialog-title"))), txt(app.w.document.getElementById("code-dialog-title")));
+    assert(/Nia@X\.co/.test(txt(app.w.document.getElementById("code-dialog")) ), "shows where the code went (the account's own spelling)");
+    assert(/don't recognise this device/.test(txt(app.$("#auth-error"))) && app.$("#auth-error").classList.contains("info"));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "not signed in yet");
+    assert(!shown(app.$("#auth-resend")), "the sign-up 'resend' button isn't offered here");
+  }));
+  await t("new-device code: six digits go to the server as type 'login' with the address and this browser's secret; success signs them in", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
+    await signIn(app); typeDigits(app, "135790"); await app.sleep(60);
+    const body = callsTo(app, "/auth/verify-code")[0].body;
+    assert.deepStrictEqual(noDev(body), { email: "nia@x.co", code: "135790", type: "login" });
+    assert.strictEqual(body.deviceToken, callsTo(app, "/auth/login")[0].body.deviceToken, "the same secret the sign-in used, so the server can remember it");
+    assert.strictEqual(body.trustDevice, true);
+    assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+  await t("new-device code: a wrong code stays open; 'Send a new code' asks for a sign-in code again (type 'login')", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/resend": () => ok({ ok: true }),
+    "/auth/verify-code": () => bad(400, "That code isn't right, or it has expired. Check your newest email, or ask for a new code.") } }), async app => {
+    app.w.agent1102CodeDialog.cooldownMs = 0;
+    await signIn(app); typeDigits(app, "000000"); await app.sleep(60);
+    assert(dialogOpen(app) && /isn't right/.test(txt(app.w.document.getElementById("code-dialog-error"))));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+    app.w.document.getElementById("code-dialog-resend").click(); await app.sleep(40);
+    assert.deepStrictEqual(callsTo(app, "/auth/resend")[0].body, { email: "nia@x.co", type: "login" });
+  }));
+  await t("a trusted device signs straight in with no code window", () => withApp(signedOut({ routes: { "/auth/login": () => ok(SESSION) } }), async app => {
+    await signIn(app);
+    assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+  await t("sign-up on a project where Supabase signs new accounts in at once: the server still asks for a code, and it is checked as 'login'", () => withApp(signedOut({ routes: {
+    "/auth/signup": () => ok({ session: null, needsConfirmation: true, needsDeviceVerification: true, verifyType: "login", email: "nia@x.co" }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
+    await signUp(app);
+    assert(dialogOpen(app), "the code window opens");
+    assert(/confirm your email/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error")));
+    typeDigits(app, "246810"); await app.sleep(60);
+    assert.strictEqual(callsTo(app, "/auth/verify-code")[0].body.type, "login");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+
   await t("sign-up code for a banned account: the window closes and the banned message shows", () => withApp(signedOut({ routes: {
     "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
     await signUp(app); typeDigits(app, "123456"); await app.sleep(60);
@@ -302,7 +363,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     "/auth/forgot": () => ok({ message: "If there's an account for that email, I've sent it a message." }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
     app.$("#auth-forgot").click(); fill(app, "#auth-email", "nia@x.co"); app.$("#auth-submit").click(); await app.sleep(50);
     assert(dialogOpen(app)); typeDigits(app, "111222"); await app.sleep(60);
-    assert.deepStrictEqual(callsTo(app, "/auth/verify-code")[0].body, { email: "nia@x.co", code: "111222", type: "recovery" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/verify-code")[0].body), { email: "nia@x.co", code: "111222", type: "recovery" });
     assert(!dialogOpen(app)); assert.deepStrictEqual(JSON.parse(app.w.sessionStorage.getItem("agent1102_recovery")), { a: RECOVERY_TOKEN, r: "RT-NEW" });
     assert(shown(app.$("#auth-confirm-wrap")), "the new-password screen"); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "not a normal sign-in yet");
     assert(/Code accepted/.test(txt(app.$("#auth-error"))));
