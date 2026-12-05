@@ -2,7 +2,7 @@
 // (The code below is moved unchanged from the old single-file server.js; shared things arrive through `ctx`.)
 const express = require("express");
 const { toE164 } = require("../lib/phone");
-const { cleanPreferredName, MAX_PREFERRED } = require("../lib/profiles");
+const { cleanPreferredName, MAX_PREFERRED, cleanNamePart, joinName, splitName, MAX_NAME_PART } = require("../lib/profiles");
 
 module.exports = function registerAuth(ctx) {
 const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices, profiles } = ctx;
@@ -100,12 +100,22 @@ app.post("/auth/update", async (req, res) => {
   if (body.email != null || body.password != null) {
     return res.status(400).json({ error: "To change your email or password, use the confirmation emails in Settings." });
   }
-  const hasName = body.name != null, hasPreferred = body.preferredName != null;
-  if ((hasName && typeof body.name !== "string") || (hasPreferred && typeof body.preferredName !== "string")) return res.status(400).json({ error: "Those details don't look right. Please check them and try again." });
-  const name = hasName ? body.name.trim() : "";
-  if (hasName && !name) return res.status(400).json({ error: "Please type the name you'd like to use." });
-  if (!hasName && !hasPreferred) return res.status(400).json({ error: "Please type the name you'd like to use." });
-  if (name.length > MAX_NAME) return res.status(400).json({ error: `Names can be up to ${MAX_NAME} characters.` });
+  const hasParts = body.firstName != null || body.lastName != null;
+  const hasName = hasParts || body.name != null, hasPreferred = body.preferredName != null;
+  if ((hasParts && (typeof body.firstName !== "string" || typeof body.lastName !== "string")) || (!hasParts && body.name != null && typeof body.name !== "string") || (hasPreferred && typeof body.preferredName !== "string")) return res.status(400).json({ error: "Those details don't look right. Please check them and try again." });
+  if (!hasName && !hasPreferred) return res.status(400).json({ error: "Please type your first and last name." });
+  let first = "", last = "", name = "";
+  if (hasParts) { // the two boxes in Settings: both are needed
+    if (body.firstName.trim().length > MAX_NAME_PART || body.lastName.trim().length > MAX_NAME_PART) return res.status(400).json({ error: `Each name can be up to ${MAX_NAME_PART} characters.` });
+    first = cleanNamePart(body.firstName); last = cleanNamePart(body.lastName);
+    if (!first || !last) return res.status(400).json({ error: "Please type your first and last name." });
+    name = joinName(first, last);
+  } else if (body.name != null) { // one box (an older page): split it so first and last stay in step
+    name = body.name.trim();
+    if (!name) return res.status(400).json({ error: "Please type your first and last name." });
+    if (name.length > MAX_NAME) return res.status(400).json({ error: `Names can be up to ${MAX_NAME} characters.` });
+    ({ first, last } = splitName(name));
+  }
   // an empty preferred name is allowed: it clears it (the AI then uses no name)
   if (hasPreferred && body.preferredName.trim().length > MAX_PREFERRED) return res.status(400).json({ error: `Your preferred name can be up to ${MAX_PREFERRED} characters.` });
   const preferred = hasPreferred ? cleanPreferredName(body.preferredName) : undefined;
@@ -116,7 +126,7 @@ app.post("/auth/update", async (req, res) => {
   const user = userData.user;
   try {
     // user_metadata is where Supabase keeps it; the helper re-reads it first so a change made at the same moment isn't lost
-    await ctx.userMeta.patch(user.id, { ...(hasName ? { name } : {}), ...(hasPreferred ? { preferred_name: preferred } : {}) });
+    await ctx.userMeta.patch(user.id, { ...(hasName ? { name, first_name: first, last_name: last } : {}), ...(hasPreferred ? { preferred_name: preferred } : {}) });
   } catch (e) {
     return fail(res, 500, "I couldn't save those changes. Please try again.", e);
   }
@@ -135,7 +145,7 @@ app.post("/auth/update", async (req, res) => {
     ));
   }
 
-  res.json({ success: true, ...(hasPreferred ? { preferredName: preferred } : {}) });
+  res.json({ success: true, ...(hasName ? { name, firstName: first, lastName: last } : {}), ...(hasPreferred ? { preferredName: preferred } : {}) });
 });
 
 // --- AVATARS ---
@@ -248,7 +258,15 @@ app.get("/auth/callback", (req, res) => {
 app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
   const { email, password } = req.body;
   // name and phone are stored on the account (and travel inside every sign-in token), so keep them plain and short
-  const name = typeof req.body.name === "string" ? req.body.name.trim().slice(0, 60) : undefined;
+  // (two boxes: first and last name. An older page that sends one `name` is split instead.)
+  let first, last, name;
+  if (typeof req.body.firstName === "string" || typeof req.body.lastName === "string") {
+    first = cleanNamePart(req.body.firstName); last = cleanNamePart(req.body.lastName);
+    name = joinName(first, last) || undefined;
+  } else if (typeof req.body.name === "string") {
+    name = req.body.name.trim().slice(0, 60) || undefined;
+    ({ first, last } = splitName(name || ""));
+  }
   // what the AI calls the person: optional, short, one line
   if (typeof req.body.preferredName === "string" && req.body.preferredName.trim().length > MAX_PREFERRED) return res.status(400).json({ error: `Your preferred name can be up to ${MAX_PREFERRED} characters.` });
   const preferredName = typeof req.body.preferredName === "string" ? cleanPreferredName(req.body.preferredName) || undefined : undefined;
@@ -263,7 +281,7 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     const { data, error } = await supabase.auth.signUp({
       email, password,
       // the link in the confirmation email comes back to the app (which signs the person in), not to a blank page
-      options: { data: { name, phone, preferred_name: preferredName }, emailRedirectTo: `${siteUrl()}/auth/callback` }
+      options: { data: { name, first_name: first || undefined, last_name: last || undefined, phone, preferred_name: preferredName }, emailRedirectTo: `${siteUrl()}/auth/callback` }
     });
     if (error) {
       console.log(`SIGNUP ERROR MESSAGE: ${error.message} (status ${error.status})`);
@@ -279,7 +297,7 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     if (isNew) {
       if (phone) await saveAuthPhone(data.user.id, phone);
       // every new account gets a complete profile row (name, email, phone, preferred name), with or without a phone number
-      await profiles.ensure({ ...data.user, email: data.user.email || email, user_metadata: { ...(data.user.user_metadata || {}), name, phone, preferred_name: preferredName } }, { name, preferred_name: preferredName, ...(phone ? { phone } : {}) }).catch(() => {});
+      await profiles.ensure({ ...data.user, email: data.user.email || email, user_metadata: { ...(data.user.user_metadata || {}), name, first_name: first, last_name: last, phone, preferred_name: preferredName } }, { name, preferred_name: preferredName, ...(phone ? { phone } : {}) }).catch(() => {});
     }
     if (!data.session) {
       return res.json({ user: data.user, session: null, needsConfirmation: true });
