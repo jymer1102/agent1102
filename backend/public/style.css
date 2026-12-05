@@ -1135,3 +1135,18 @@ header .header-title {
    background so nothing shows through, and the overlay itself never scrolls or bounces. */
 .settings-head, .settings-tabs { background:var(--surface); }
 .modal-overlay { overscroll-behavior:contain; }
+
+/* Sign-up: first and last name side by side */
+.auth-name-row { display:flex; gap:0.5rem; }
+.auth-name-row input { flex:1 1 0; min-width:0; width:auto; }
+
+/* Settings -> Profile -> Name: plain text until it is clicked, then the first/last boxes appear */
+.name-display {
+  width:100%; text-align:left; padding:0.75rem; border-radius:10px; border:1px solid var(--border); background:var(--surface2);
+  color:var(--text); font:inherit; font-size:1rem; cursor:var(--cur-pointer, pointer);
+}
+.name-display:hover, .name-display:focus-visible { border-color:var(--accent-bright); }
+#profile-name-edit { display:flex; flex-direction:column; gap:0.5rem; }
+#profile-name-edit[hidden], .name-display[hidden] { display:none; }
+.name-actions .modal-btn { flex:0 0 auto; }
+@media (max-width:600px) { .name-actions > .modal-btn { flex:1 1 100%; } }
