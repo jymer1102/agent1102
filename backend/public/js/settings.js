@@ -1,6 +1,6 @@
 // ============================================================
 //  Settings: the window opened from the button at the bottom of the sidebar.
-//    Profile      picture (with a small x to remove it), username, preferred name (what the AI calls you), email, password
+//    Profile      picture (with a small x to remove it), name (click it to edit first and last name), preferred name (what the AI calls you), email, password
 //    AI           how the AI should talk to you, what it should know about you, saved memories,
 //                 and your own Groq API key (the "Suggested" option)
 //    Danger Zone  log out, delete account
@@ -79,7 +79,7 @@
     if (!userToken) return;
     if (typeof closeSidebarFn === "function") closeSidebarFn(); // on a phone the sidebar covers the screen
     returnFocus = document.activeElement;
-    $("profile-name").value = localStorage.getItem("agent1102_name") || "";
+    closeNameEdit();
     $("profile-preferred").value = localStorage.getItem("agent1102_preferred") || "";
     $("profile-email").value = "";
     resetPasswordForm();
@@ -144,10 +144,35 @@
     });
   }
 
+  // Name: shown as plain text. Clicking it opens the first and last name boxes (with Save and Cancel); saving closes them again.
+  const nameShow = $("profile-name-show"), nameEdit = $("profile-name-edit");
+  const currentName = () => localStorage.getItem("agent1102_name") || "";
+  function showNameText() { $("profile-name-text").textContent = currentName() || "\u2014"; }
+  function closeNameEdit() {
+    nameEdit.hidden = true; nameShow.hidden = false; nameShow.setAttribute("aria-expanded", "false");
+    showNameText();
+  }
+  function openNameEdit() {
+    let first = localStorage.getItem("agent1102_first") || "", last = localStorage.getItem("agent1102_last") || "";
+    if (!first && !last) { const t = currentName().replace(/\s+/g, " ").trim(), i = t.indexOf(" "); first = i < 0 ? t : t.slice(0, i); last = i < 0 ? "" : t.slice(i + 1); }
+    $("profile-first").value = first; $("profile-last").value = last;
+    nameShow.hidden = true; nameEdit.hidden = false; nameShow.setAttribute("aria-expanded", "true");
+    say(profileMsg, "");
+    $("profile-first").focus();
+  }
+  nameShow.addEventListener("click", openNameEdit);
+  $("cancel-name").addEventListener("click", () => { closeNameEdit(); nameShow.focus(); });
+  nameEdit.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.stopPropagation(); closeNameEdit(); nameShow.focus(); } // Escape closes the boxes, not the whole window
+    else if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("save-name").click(); }
+  });
   $("save-name").addEventListener("click", () => {
-    const name = $("profile-name").value.trim();
-    if (!name) return say(profileMsg, "Type the name you'd like to use first.", "err");
-    saveProfileField($("save-name"), { name }, "Username saved.", () => setDisplayName(name));
+    const firstName = $("profile-first").value.trim(), lastName = $("profile-last").value.trim();
+    if (!firstName || !lastName) return say(profileMsg, "Type your first and last name first.", "err");
+    saveProfileField($("save-name"), { firstName, lastName }, "Name saved.", () => {
+      setDisplayName(`${firstName} ${lastName}`); setNameParts(firstName, lastName);
+      closeNameEdit(); nameShow.focus();
+    });
   });
 
   // Preferred name: what the AI calls the person. Empty is allowed: it clears it, and the AI then uses no name.
