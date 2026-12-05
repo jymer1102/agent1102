@@ -21,6 +21,7 @@ const { wrapAsyncRoutes } = require("./lib/asyncwrap");
 const { createUserMeta } = require("./lib/usermeta");
 const { createSecretBox } = require("./lib/secrets");
 const { createUserSettings } = require("./lib/usersettings");
+const { createDevices } = require("./lib/devices");
 const groq = require("./lib/groq");
 
 const app = express();
@@ -266,21 +267,25 @@ const { SYSTEM_PROMPT, MATH_VISUALS_GUIDE } = require("./lib/system-prompt");
 // Supabase sends (confirm sign-up, reset password, confirm email change) is told to come back to <this>/auth/callback.
 const siteUrl = () => String(process.env.SITE_URL || "https://agent1102.jymer1102.com").split(",")[0].trim().replace(/\/+$/, "");
 const userMeta = createUserMeta({ supabaseAdmin, auth });
-// People can store their own Groq key. It is encrypted with a key derived from KEY_ENCRYPTION_SECRET, or else from the service key.
+// People can store their own AI key (Groq, OpenAI, Claude, Gemini...). It is encrypted with a key derived from KEY_ENCRYPTION_SECRET, or else from the service key.
 const secretBox = createSecretBox(process.env.KEY_ENCRYPTION_SECRET || process.env.SUPABASE_SERVICE_KEY);
 const userSettings = createUserSettings({ supabaseAdmin, box: secretBox, ttlMs: Number(process.env.SETTINGS_CACHE_MS) || 60 * 1000 }); // (the cache is cleared whenever the person saves a change; the env variable only lets tests shorten it)
+// New-device check: a sign-in from a browser the account hasn't confirmed by email asks for an emailed code (lib/devices.js, supabase/devices.sql).
+// DEVICE_VERIFICATION=off turns it off.
+const devices = createDevices({ supabaseAdmin, enabled: String(process.env.DEVICE_VERIFICATION || "").toLowerCase() !== "off" });
+devices.probe().catch(() => {});
 const ctx = {
-  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, userSettings, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
+  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, userSettings, devices, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
   TEXT_MODEL, VISION_MODEL, MAX_IMAGES_PER_REQUEST, SYSTEM_PROMPT, MATH_VISUALS_GUIDE, ROOT,
 };
-// Requests that call the AI run with the person's own Groq key if they saved one (otherwise the shared key, as before).
+// Requests that call the AI run with the person's own AI (their key, and the model they chose) if they saved one; otherwise the shared key, as before.
 app.use(["/chat", "/study", "/graph", "/title"], async (req, res, next) => {
-  let key = null;
+  let config = null;
   try {
     const user = await auth.verify(auth.bearer(req));
-    key = user ? await userSettings.groqKey(user.id) : null;
+    config = user ? await userSettings.aiConfig(user.id) : null;
   } catch (_) { /* can't look it up: use the shared key */ }
-  if (key) return groq.runWithKey(key, next);
+  if (config) return groq.runWithConfig(config, next);
   next();
 });
 require("./routes/linkpreview")(ctx);
