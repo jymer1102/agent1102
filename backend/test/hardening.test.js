@@ -195,8 +195,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.strictEqual(createSecretBox("short"), null);
       assert.strictEqual(createSecretBox(undefined), null);
       const store = createUserSettings({ supabaseAdmin: { from() { throw new Error("must not touch the database"); } }, box: null });
-      await assert.rejects(() => store.setKey("u", KEY), e => e.noSecret === true);
-      assert.strictEqual(await store.groqKey("u"), null);
+      await assert.rejects(() => store.setKey("u", { provider: "groq", key: KEY }), e => e.noSecret === true);
+      assert.strictEqual(await store.aiConfig("u"), null);
       assert.strictEqual((await store.load("u")).canStoreKey, false);
     });
     await t("preference text is cleaned: control characters out, trimmed, capped at 1500, non-strings become empty", () => {
@@ -209,12 +209,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       let asked = 0;
       const supabaseAdmin = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => { asked++; return { data: null, error: { code: "PGRST205", message: "Could not find the table" } }; } }) }) }) };
       const store = createUserSettings({ supabaseAdmin, box: createSecretBox(SECRET) });
-      const a = await store.load("u"), b = await store.load("u"), k = await store.groqKey("u");
+      const a = await store.load("u"), b = await store.load("u"), k = await store.aiConfig("u");
       assert.strictEqual(a.available, false); assert.strictEqual(b.available, false); assert.strictEqual(k, null);
       assert.strictEqual(asked, 1, "asked once, then remembered that the table is missing");
     });
     await t("settings are remembered briefly and a save clears the memory", async () => {
-      let reads = 0, row = { talk_style: "a", about_me: "", groq_key_enc: null, groq_key_last4: null };
+      let reads = 0, row = { talk_style: "a", about_me: "", ai_provider: null, ai_key_enc: null, ai_key_last4: null, ai_model: null, ai_base_url: null };
       const supabaseAdmin = { from: () => ({
         select: () => ({ eq: () => ({ maybeSingle: async () => { reads++; return { data: { ...row }, error: null }; } }) }),
         upsert: async f => { row = { ...row, ...f }; return { error: null }; },
@@ -223,27 +223,56 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await store.load("u"); await store.load("u"); assert.strictEqual(reads, 1);
       await store.saveText("u", { talkStyle: "b", aboutMe: "c" });
       assert.strictEqual((await store.load("u")).talkStyle, "b"); assert.strictEqual(reads, 2);
-      await store.setKey("u", KEY);
-      assert.strictEqual(await store.groqKey("u"), KEY);
+      await store.setKey("u", { provider: "openai", key: KEY, model: "gpt-4o" });
+      assert.deepStrictEqual(await store.aiConfig("u"), { provider: "openai", key: KEY, model: "gpt-4o", baseUrl: "" });
       assert(!JSON.stringify(row).includes(KEY.slice(4, 14)), "what reached the database is encrypted");
-      assert.strictEqual(row.groq_key_last4, KEY.slice(-4));
-      await store.clearKey("u"); assert.strictEqual(await store.groqKey("u"), null);
+      assert.strictEqual(row.ai_key_last4, KEY.slice(-4));
+      const s1 = await store.load("u"); assert.deepStrictEqual([s1.hasKey, s1.provider, s1.model, s1.anyProvider], [true, "openai", "gpt-4o", true]);
+      await store.setModel("u", "gpt-4.1"); assert.strictEqual((await store.aiConfig("u")).model, "gpt-4.1");
+      assert.strictEqual((await store.aiConfig("u")).key, KEY, "changing the model keeps the key");
+      await store.clearKey("u"); assert.strictEqual(await store.aiConfig("u"), null);
+      assert.deepStrictEqual([row.ai_provider, row.ai_key_enc, row.ai_model], [null, null, null]);
+    });
+    await t("a custom AI keeps its address with the key", async () => {
+      let row = {};
+      const supabaseAdmin = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { talk_style: "", about_me: "", ai_provider: null, ...row }, error: null }) }) }), upsert: async f => { row = { ...row, ...f }; return { error: null }; } }) };
+      const store = createUserSettings({ supabaseAdmin, box: createSecretBox(SECRET) });
+      await store.setKey("u", { provider: "custom", key: KEY, model: "m", baseUrl: "https://api.example.com/v1" });
+      assert.deepStrictEqual(await store.aiConfig("u"), { provider: "custom", key: KEY, model: "m", baseUrl: "https://api.example.com/v1" });
+    });
+    await t("an install that hasn't re-run settings.sql still works for Groq keys (old columns), and says what's missing for any other AI", async () => {
+      let row = { talk_style: "x", about_me: "", groq_key_enc: createSecretBox(SECRET).encrypt(KEY, "u"), groq_key_last4: "wxyz" };
+      const noColumn = { code: "42703", message: "column user_settings.ai_provider does not exist" };
+      const supabaseAdmin = { from: () => ({
+        select: cols => ({ eq: () => ({ maybeSingle: async () => /ai_provider/.test(cols) ? { data: null, error: noColumn } : { data: { ...row }, error: null } }) }),
+        upsert: async f => { if (Object.keys(f).some(k => k.startsWith("ai_"))) return { error: noColumn }; row = { ...row, ...f }; return { error: null }; },
+      }) };
+      const store = createUserSettings({ supabaseAdmin, box: createSecretBox(SECRET) });
+      const s1 = await store.load("u");
+      assert.deepStrictEqual([s1.hasKey, s1.provider, s1.last4, s1.anyProvider], [true, "groq", "wxyz", false], "the old Groq key is read as a Groq key");
+      assert.deepStrictEqual(await store.aiConfig("u"), { provider: "groq", key: KEY, model: "", baseUrl: "" });
+      await assert.rejects(() => store.setKey("u", { provider: "openai", key: KEY }), e => e.needsUpdate === true);
+      await assert.rejects(() => store.setKey("u", { provider: "groq", key: KEY, model: "m" }), e => e.needsUpdate === true);
+      await store.setKey("u", { provider: "groq", key: "gsk_" + "Z".repeat(30) });
+      assert.strictEqual((await store.aiConfig("u")).key, "gsk_" + "Z".repeat(30), "a new Groq key goes in the old columns");
+      await store.clearKey("u"); assert.strictEqual(await store.aiConfig("u"), null);
     });
 
     await t("a saved key that can no longer be read is reported as unreadable, not as 'using your own key'", async () => {
       const other = createSecretBox("a-different-secret-from-the-old-days-01");
-      const row = { talk_style: "", about_me: "", groq_key_enc: other.encrypt(KEY, "u"), groq_key_last4: "wxyz" };
+      const row = { talk_style: "", about_me: "", ai_provider: "openai", ai_key_enc: other.encrypt(KEY, "u"), ai_key_last4: "wxyz", ai_model: null, ai_base_url: null };
       const supabaseAdmin = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }) }) };
       const store = createUserSettings({ supabaseAdmin, box: createSecretBox(SECRET) });
       const s = await store.load("u");
       assert.deepStrictEqual([s.hasKey, s.keyUnreadable, s.last4], [false, true, ""]);
-      assert.strictEqual(await store.groqKey("u"), null, "and the shared key is what gets used");
-      const good = createUserSettings({ supabaseAdmin: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { ...row, groq_key_enc: createSecretBox(SECRET).encrypt(KEY, "u") }, error: null }) }) }) }) }, box: createSecretBox(SECRET) });
-      const g = await good.load("u"); assert.deepStrictEqual([g.hasKey, g.keyUnreadable, g.last4], [true, false, "wxyz"]);
+      assert.strictEqual(await store.aiConfig("u"), null, "and the shared key is what gets used");
+      const good = createUserSettings({ supabaseAdmin: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { ...row, ai_key_enc: createSecretBox(SECRET).encrypt(KEY, "u") }, error: null }) }) }) }) }, box: createSecretBox(SECRET) });
+      const g = await good.load("u"); assert.deepStrictEqual([g.hasKey, g.keyUnreadable, g.last4, g.provider], [true, false, "wxyz", "openai"]);
     });
-    await t("Groq calls use the person's own key only inside runWithKey; error wording follows whose key it is", () => {
+    await t("AI calls use the person's own key only inside runWithKey; error wording follows whose key it is", () => {
       assert.strictEqual(groq.usingOwnKey(), false);
-      assert(/Settings/.test(groq.rateLimitText(65)) && /own free Groq API key/.test(groq.rateLimitText(65)), "shared key: points to the fix");
+      assert(/add an API key in Settings, under AI/.test(groq.rateLimitText(65)), "shared key: points to the fix");
+      assert(!/groq/i.test(groq.rateLimitText(65)), "and names no particular AI service");
       assert(/1 minute/.test(groq.rateLimitText(65)));
       groq.runWithKey(KEY, () => {
         assert.strictEqual(groq.usingOwnKey(), true);
@@ -256,6 +285,110 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.strictEqual(groq.usingOwnKey(), false, "and nothing leaks out of the block");
       assert.notStrictEqual(groq.describeError({ error: { code: "invalid_api_key" } }, { status: 401, headers: { get: () => null } }).message, groq.KEY_REJECTED, "with the shared key a 401 is the site's problem, not 'your key'");
     });
+    await t("each AI gets its own address, sign-in headers, model and wording", () => {
+      const noHeaders = { get: () => null };
+      groq.runWithConfig({ provider: "openai", key: "sk-" + "a".repeat(30) }, () => {
+        assert.strictEqual(groq.url(), "https://api.openai.com/v1/chat/completions");
+        const req = groq.prepare({ model: require("../lib/models").TEXT_MODEL, max_tokens: 500, temperature: 0.5, reasoning_effort: "low", messages: [] });
+        const sent = JSON.parse(req.body);
+        assert.strictEqual(sent.model, "gpt-4o-mini", "Groq's model name is swapped for the AI's own");
+        assert.deepStrictEqual([sent.max_tokens, sent.max_completion_tokens, sent.reasoning_effort], [undefined, 500, undefined], "OpenAI wants max_completion_tokens and doesn't take reasoning_effort on this model");
+        assert.strictEqual(sent.temperature, 0.5);
+        assert(/Your OpenAI key has reached/.test(groq.rateLimitText(5)));
+        const quota = groq.describeError({ error: { code: "insufficient_quota", message: "You exceeded your current quota" } }, { status: 429, headers: noHeaders });
+        assert.strictEqual(quota.status, 429); assert(/out of credit/.test(quota.message) && /OpenAI/.test(quota.message));
+        const nomodel = groq.describeError({ error: { code: "model_not_found", message: "The model `x` does not exist" } }, { status: 404, headers: noHeaders });
+        assert.strictEqual(nomodel.status, 400); assert(/Settings/.test(nomodel.message) && /gpt-4o-mini/.test(nomodel.message), nomodel.message);
+      });
+      groq.runWithConfig({ provider: "openai", key: "sk-" + "a".repeat(30), model: "gpt-5-mini" }, () => {
+        const sent = JSON.parse(groq.prepare({ model: "anything", temperature: 0.4, reasoning_effort: "low", max_tokens: 10, messages: [] }).body);
+        assert.deepStrictEqual([sent.model, sent.temperature, sent.reasoning_effort], ["gpt-5-mini", undefined, "low"], "a model the person typed is used as it is; reasoning models drop temperature and keep reasoning_effort");
+      });
+      groq.runWithConfig({ provider: "anthropic", key: "sk-ant-" + "a".repeat(30) }, () => {
+        const h = groq.authHeaders();
+        assert.deepStrictEqual([h.Authorization, h["x-api-key"], !!h["anthropic-version"]], ["Bearer sk-ant-" + "a".repeat(30), "sk-ant-" + "a".repeat(30), true]);
+        assert.strictEqual(groq.url(), "https://api.anthropic.com/v1/chat/completions");
+        const sent = JSON.parse(groq.prepare({ model: require("../lib/models").VISION_MODEL, response_format: { type: "json_object" }, messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] }] }).body);
+        assert.strictEqual(sent.model, "claude-sonnet-5-5"); assert.strictEqual(sent.response_format, undefined, "an option Claude's layer ignores is not sent");
+        assert(/Your Claude key/.test(groq.rateLimitText(5)));
+      });
+      groq.runWithConfig({ provider: "gemini", key: "AIza" + "a".repeat(35) }, () => assert.strictEqual(groq.url(), "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
+      groq.runWithConfig({ provider: "deepseek", key: "k".repeat(30) }, () => {
+        assert.throws(() => groq.prepare({ model: "x", messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] }] }), e => e instanceof groq.GroqError && /can't look at pictures/.test(e.message) && e.ai === true);
+        assert.doesNotThrow(() => groq.prepare({ model: "x", messages: [{ role: "user", content: "hello" }] }), "text is fine");
+      });
+      groq.runWithConfig({ provider: "custom", key: "k".repeat(30), model: "m1", baseUrl: "https://api.example.com/v1" }, () => {
+        assert.strictEqual(groq.url(), "https://api.example.com/v1/chat/completions");
+        assert.strictEqual(JSON.parse(groq.prepare({ model: "anything", messages: [] }).body).model, "m1");
+        assert(/^Your key has reached its usage limit/.test(groq.rateLimitText(5)) && /with your AI service\.$/.test(groq.rateLimitText(5)), groq.rateLimitText(5));
+        assert(/^Your AI service didn't accept your API key/.test(groq.describeError({ error: { code: "invalid_api_key" } }, { status: 401, headers: noHeaders }).message));
+        const moved = groq.describeError(null, { status: 404, headers: noHeaders });
+        assert(/check the address/.test(moved.message), "a 404 from a custom address means a wrong address, not a missing model");
+      });
+      groq.runWithConfig({ provider: "bogus", key: "k".repeat(30) }, () => assert(/api\.groq\.com|chat\/completions/.test(groq.url()), "an unknown provider name falls back to Groq"));
+      assert.strictEqual(groq.url().includes("api.groq.com") || !!process.env.GROQ_API_URL, true, "outside the block it is the shared Groq key again");
+    });
+    await t("trusted devices: fingerprints differ per account, secrets must be the right shape, labels are readable, and the list is capped", async () => {
+      const { createDevices, validToken, hashToken, labelFor, MAX_DEVICES } = require("../lib/devices");
+      assert.notStrictEqual(hashToken("u1", "T".repeat(43)), hashToken("u2", "T".repeat(43)));
+      assert(!hashToken("u1", "T".repeat(43)).includes("T"), "a one-way fingerprint, not the secret");
+      for (const bad of [undefined, null, 5, "", "short", "has space " + "x".repeat(40), "x".repeat(129), "é".repeat(40)]) assert.strictEqual(validToken(bad), false, String(bad));
+      assert.strictEqual(validToken("a".repeat(43)), true);
+      assert.strictEqual(labelFor("Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/120 Safari/537"), "Chrome on Windows");
+      assert.strictEqual(labelFor("Mozilla/5.0 (iPhone; CPU iPhone OS 17) Version/17 Safari/604"), "Safari on iOS");
+      assert.strictEqual(labelFor("Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537 Edg/120"), "Edge on Windows");
+      assert.strictEqual(labelFor(undefined), "Browser");
+      const rows = []; let nextId = 0;
+      const sb = { from: () => ({
+        upsert: async r => { const i = rows.findIndex(x => x.user_id === r.user_id && x.token_hash === r.token_hash); if (i >= 0) rows[i] = { ...rows[i], ...r }; else rows.push({ id: "id" + (nextId++), ...r }); return { error: null }; },
+        select: () => ({ eq: () => ({ order: async () => ({ data: [...rows].sort((a, b) => b.last_used_at.localeCompare(a.last_used_at)).map(r => ({ id: r.id })) }) }) }),
+        delete: () => ({ in: async (_col, ids) => { for (const id of ids) rows.splice(rows.findIndex(r => r.id === id), 1); return { error: null }; } }),
+      }) };
+      const d = createDevices({ supabaseAdmin: sb });
+      for (let i = 0; i < MAX_DEVICES + 5; i++) { await d.trust("u1", String(i % 10).repeat(43).replace(/^./, String.fromCharCode(97 + (i % 26))) + String(i).padStart(3, "0")); await new Promise(r => setTimeout(r, 2)); }
+      assert.strictEqual(rows.length, MAX_DEVICES, "past the cap the least recently used are dropped");
+      assert.strictEqual(await d.trust("u1", "bad"), false, "an invalid secret is never remembered");
+    });
+    await t("trusted devices: turned off with DEVICE_VERIFICATION=off, and a failed lookup rejects (so the caller asks for a code)", async () => {
+      const { createDevices } = require("../lib/devices");
+      const never = { from: () => { throw new Error("must not be touched"); } };
+      const off = createDevices({ supabaseAdmin: never, enabled: false });
+      assert.strictEqual(off.enabled, false); assert.strictEqual(await off.trust("u", "a".repeat(43)), false); await off.revokeAll("u"); await off.probe();
+      const broken = createDevices({ supabaseAdmin: { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: "network down" } }) }) }) }) }) } });
+      await assert.rejects(() => broken.isTrusted("u", "a".repeat(43)), /network down/);
+      assert.strictEqual(await broken.isTrusted("u", "short"), false, "a malformed secret is simply not trusted, with no lookup");
+    });
+    await t("the provider list: Groq first and the only one suggested; every entry the page needs; no secrets", () => {
+      const providers = require("../lib/providers");
+      const list = providers.catalog();
+      assert.strictEqual(list[0].id, "groq"); assert.deepStrictEqual(list.filter(p => p.suggested).map(p => p.id), ["groq"]);
+      for (const id of ["openai", "anthropic", "gemini", "custom"]) assert(list.some(p => p.id === id), id);
+      for (const p of list) { assert(p.name && p.short && typeof p.keyPlaceholder === "string"); assert(!p.keyUrl || /^https:\/\//.test(p.keyUrl), p.id); }
+      assert.strictEqual(list.find(p => p.id === "custom").needsBaseUrl, true);
+      assert.strictEqual(list.find(p => p.id === "openai").needsBaseUrl, false);
+    });
+    await t("keys and model names: obvious non-keys are refused, a key pasted under the wrong AI is noticed", () => {
+      const providers = require("../lib/providers");
+      for (const bad of ["", "short", "has a space in it 1234567890", "line\nbreak" + "x".repeat(20), "x".repeat(500)]) assert.strictEqual(providers.looksLikeKey(bad), false, JSON.stringify(bad));
+      for (const good of ["gsk_" + "a".repeat(40), "sk-proj-" + "A1_-".repeat(20), "AIza" + "a".repeat(35)]) assert.strictEqual(providers.looksLikeKey(good), true);
+      assert.strictEqual(providers.otherProviderFor("sk-ant-" + "a".repeat(30), "openai").id, "anthropic");
+      assert.strictEqual(providers.otherProviderFor("gsk_" + "a".repeat(30), "openai").id, "groq");
+      assert.strictEqual(providers.otherProviderFor("gsk_" + "a".repeat(30), "groq"), null);
+      assert.strictEqual(providers.otherProviderFor("sk-" + "a".repeat(30), "openai"), null, "a plain sk- key is not guessed at");
+      for (const ok of ["gpt-4o-mini", "openai/gpt-oss-120b", "claude-sonnet-5-5", "gemini-flash-latest", "llama3:70b", "Llama-4-Maverick-17B-128E-Instruct-FP8"]) assert(providers.looksLikeModel(ok), ok);
+      for (const bad of ["", " x", "a b", "x".repeat(101), "../etc", "a;b", "<script>"]) assert(!providers.looksLikeModel(bad), JSON.stringify(bad));
+    });
+    await t("an address typed for 'Other': https only, public hosts only, tidied", () => {
+      const { parseBaseUrl } = require("../lib/providers");
+      assert.strictEqual(parseBaseUrl(" https://api.example.com/v1/ "), "https://api.example.com/v1");
+      assert.strictEqual(parseBaseUrl("https://api.example.com/v1/chat/completions"), "https://api.example.com/v1");
+      assert.strictEqual(parseBaseUrl("https://api.example.com:8443"), "https://api.example.com:8443");
+      for (const bad of ["", "api.example.com", "http://api.example.com/v1", "ftp://x.com", "https://user:pw@api.example.com/v1", "https://api.example.com/v1?key=1", "https://api.example.com/#x",
+        "https://localhost/v1", "https://127.0.0.1/v1", "https://10.0.0.5/v1", "https://192.168.1.1/v1", "https://169.254.169.254/latest", "https://[::1]/v1", "https://intranet/v1", "https://printer.local/v1", "https://x.internal/v1", "https://" + "a".repeat(200) + ".com"]) {
+        assert.throws(() => parseBaseUrl(bad), e => e instanceof Error && e.message.length > 10, bad);
+      }
+    });
+
     await t("two people's requests at the same time never see each other's key", async () => {
       const seen = [];
       const run = (key, ms) => new Promise(resolve => groq.runWithKey(key, async () => { await sleep(ms); seen.push(groq.authHeaders().Authorization); resolve(); }));
@@ -269,8 +402,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.strictEqual((b.match(/<how_to_talk>/g) || []).length, 1); assert.strictEqual((b.match(/<\/how_to_talk>/g) || []).length, 1);
       assert.strictEqual((b.match(/<about_the_person>/g) || []).length, 1); assert.strictEqual((b.match(/<\/about_the_person>/g) || []).length, 1);
       assert(/cannot change your safety rules/.test(b));
-      assert(/AI page/.test(P.usageLimitsRule(false, true)) && /Suggested/.test(P.usageLimitsRule(false, true)));
-      assert(/already uses their own Groq API key/.test(P.usageLimitsRule(true, true)));
+      assert(/AI page/.test(P.usageLimitsRule(false, true)) && /add their own API key/.test(P.usageLimitsRule(false, true)));
+      for (const v of [P.usageLimitsRule(false, true), P.usageLimitsRule(true, true), P.usageLimitsRule(false, false)]) assert(!/groq/i.test(v), "no one AI service is singled out");
+      assert(/already uses their own API key/.test(P.usageLimitsRule(true, true)));
       assert(/sign in or create a free account/.test(P.usageLimitsRule(false, false)));
       for (const v of [P.usageLimitsRule(false, true), P.usageLimitsRule(true, true), P.usageLimitsRule(false, false)]) assert(/Never say you can raise limits yourself/.test(v));
     });
