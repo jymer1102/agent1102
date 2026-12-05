@@ -91,12 +91,13 @@ function personalBlock(settings) {
   return out.join("\n");
 }
 
-// If someone asks how to get more usage, higher limits, or why they're being limited: point them at the Groq key option.
+// If someone asks how to get more usage, higher limits, or why they're being limited: point them at the "add your own API key" option.
+// (Any provider's key works, so no one provider is named here. The Settings page itself is where a provider is suggested.)
 function usageLimitsRule(hasOwnKey, signedIn = true) {
-  if (!signedIn) return "USAGE LIMITS: if the person asks how to get higher or their own usage limits (or why they are being limited), tell them to sign in or create a free account: once signed in, they can open Settings (their profile at the bottom of the sidebar), go to the AI page and add their own free Groq API key (from console.groq.com/keys) to get their own usage limits. Never say you can raise limits yourself.";
+  if (!signedIn) return "USAGE LIMITS: if the person asks how to get higher or their own usage limits (or why they are being limited), tell them to sign in or create a free account: once signed in, they can open Settings (their profile at the bottom of the sidebar), go to the AI page and add their own API key to get their own usage limits. Never say you can raise limits yourself.";
   return hasOwnKey
-    ? "USAGE LIMITS: this person already uses their own Groq API key (Settings, under AI), so the usage limits they hit are their own Groq account's. If they ask how to get more, say they can check and raise their limits in their Groq account at console.groq.com. Never say you can raise limits yourself."
-    : "USAGE LIMITS: if the person asks how to improve, raise or avoid usage limits (or why they are being limited or slowed down), tell them the best fix is to add their own free Groq API key: open Settings (their profile at the bottom of the sidebar), go to the AI page, and paste a key there; it is marked Suggested. They can create one at console.groq.com/keys. Their requests then use their own usage limits instead of the shared ones. Never say you can raise limits yourself.";
+    ? "USAGE LIMITS: this person already uses their own API key (Settings, under AI), so the usage limits they hit are their own AI account's. If they ask how to get more, say they can check and raise their limits in their account with that AI provider. Never say you can raise limits yourself."
+    : "USAGE LIMITS: if the person asks how to improve, raise or avoid usage limits (or why they are being limited or slowed down), tell them the best fix is to add their own API key: open Settings (their profile at the bottom of the sidebar), go to the AI page, choose an AI service and paste a key there. Their requests then use their own usage limits instead of the shared ones. Never say you can raise limits yourself.";
 }
 
 // Improvement 7: what the checker reports back to the model for the repair pass
