@@ -143,13 +143,33 @@ const openSettings = async (app, page) => {
     await openSettings(app);
     assert.strictEqual(txt(app.$("#profile-email-current")), "sam@example.com");
   }));
-  await t("changing the username saves it and updates the name on the Settings button", () => withApp({ routes: { "/auth/update": () => ok({ success: true }) } }, async app => {
+  await t("Name is plain text with no Save button; clicking it opens First and Last name boxes (filled in) with Save and Cancel", () => withApp({}, async app => {
     await openSettings(app);
-    assert.strictEqual(app.$("#profile-name").value, "Sam", "pre-filled with the current name");
-    app.$("#profile-name").value = "  Samantha "; app.$("#save-name").click(); await app.sleep(40);
-    assert.deepStrictEqual(callsTo(app, "/auth/update")[0].body, { name: "Samantha" });
-    assert.strictEqual(txt(app.$("#settings-name")), "Samantha");
-    assert.strictEqual(app.w.localStorage.getItem("agent1102_name"), "Samantha");
+    assert.strictEqual(txt(app.$("label[for=profile-name-show]")), "Name");
+    assert.strictEqual(txt(app.$("#profile-name-text")), "Sam");
+    assert(app.$("#profile-name-edit").hidden, "the boxes are hidden until the name is clicked");
+    assert(!app.w.document.querySelector("#profile-name"), "no old Username box");
+    app.$("#profile-name-show").click();
+    assert(!app.$("#profile-name-edit").hidden && app.$("#profile-name-show").hidden);
+    assert.strictEqual(app.$("#profile-first").value, "Sam"); assert.strictEqual(app.$("#profile-last").value, "");
+    assert(/first name/i.test(app.$("#profile-first").placeholder) && /last name/i.test(app.$("#profile-last").placeholder));
+    app.$("#cancel-name").click();
+    assert(app.$("#profile-name-edit").hidden && !app.$("#profile-name-show").hidden, "Cancel puts it back");
+  }));
+  await t("an account with one saved name is split at the first space: Mary Jane Watson -> first Mary, last Jane Watson", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Mary Jane Watson", email: "m@x.co" } }) } }, async app => {
+    await openSettings(app);
+    app.$("#profile-name-show").click();
+    assert.strictEqual(app.$("#profile-first").value, "Mary"); assert.strictEqual(app.$("#profile-last").value, "Jane Watson");
+  }));
+  await t("saving sends first and last name, updates the Settings button and the shown name, and closes the boxes", () => withApp({ routes: { "/auth/update": () => ok({ success: true }) } }, async app => {
+    await openSettings(app);
+    app.$("#profile-name-show").click();
+    app.$("#profile-first").value = "  Samantha "; app.$("#profile-last").value = " Lee "; app.$("#save-name").click(); await app.sleep(40);
+    assert.deepStrictEqual(callsTo(app, "/auth/update")[0].body, { firstName: "Samantha", lastName: "Lee" });
+    assert.strictEqual(txt(app.$("#settings-name")), "Samantha Lee");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_name"), "Samantha Lee");
+    assert.strictEqual(txt(app.$("#profile-name-text")), "Samantha Lee");
+    assert(app.$("#profile-name-edit").hidden && !app.$("#profile-name-show").hidden);
     assert(/saved/i.test(txt(app.$("#profile-msg"))) && app.$("#profile-msg").classList.contains("ok"));
   }));
   await t("email and password changes never use the old instant route: they go through the confirmation emails", () => withApp({ routes: {
@@ -171,7 +191,7 @@ const openSettings = async (app, page) => {
   }));
   await t("empty boxes and server errors show a message in red; nothing is sent for empty ones", () => withApp({ routes: { "/auth/email/change": () => bad(400, "That email address doesn't look right.") } }, async app => {
     await openSettings(app);
-    app.$("#profile-name").value = ""; app.$("#save-name").click();
+    app.$("#profile-name-show").click(); app.$("#profile-first").value = "Sam"; app.$("#profile-last").value = ""; app.$("#save-name").click();
     app.$("#save-email").click(); app.$("#save-password").click(); await app.sleep(20);
     for (const p of ["/auth/update", "/auth/email/change", "/auth/password/code", "/auth/password"]) assert.strictEqual(callsTo(app, p).length, 0, p);
     assert(app.$("#profile-msg").classList.contains("err"));
