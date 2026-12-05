@@ -128,6 +128,9 @@
     authSubmit.disabled = false;
     authSubmit.textContent = SUBMIT_TEXT[mode];
   }
+  // Sent with every sign-in step so the server can tell whether this browser has already been confirmed by email. "Stay signed in"
+  // unticked means a shared computer: the browser is then not remembered after the code.
+  const deviceFields = () => ({ deviceToken: agent1102Session.deviceToken(), trustDevice: authStay.checked });
   const busyAuthButton = () => { authSubmit.disabled = true; authSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin-pulse"></i> Loading...'; };
   const postJson = (path, body, token) => fetch(`${BACKEND_URL}${path}`, {
     method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) }, body: JSON.stringify(body),
@@ -149,19 +152,20 @@
   // The emailed code (6 digits, or what the server says) from a sign-up or "forgot password" email, in the full-screen code window (js/codedialog.js). The link in the
   // same email still works: whichever the person uses first. "signup" signs them in; "recovery" goes on to choosing a new password.
   async function openEmailCode(email, type) {
-    const signup = type === "signup";
+    const signup = type === "signup", login = type === "login"; // "login": a new device, so the sign-in itself needs an emailed code
     const outcome = await agent1102CodeDialog.open({
-      title: signup ? "Confirm your email" : "Check your email",
+      title: signup ? "Confirm your email" : login ? "Confirm it's you" : "Check your email",
       email,
-      note: "If the email has a link instead of a code, open the link. Can't find it? Check your spam folder.",
+      note: login ? "I don't recognise this device, so I sent a code to your email. Can't find it? Check your spam folder."
+        : "If the email has a link instead of a code, open the link. Can't find it? Check your spam folder.",
       resend: async () => {
-        const res = await postJson(signup ? "/auth/resend" : "/auth/forgot", { email });
+        const res = await postJson(signup || login ? "/auth/resend" : "/auth/forgot", login ? { email, type: "login" } : { email });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) throw new Error(data.error || "I couldn't send a new code. Please try again in a moment.");
       },
       verify: async (code) => {
         let res;
-        try { res = await postJson("/auth/verify-code", { email, code, type }); } catch (_) { throw new Error(NO_SERVER); }
+        try { res = await postJson("/auth/verify-code", { email, code, type, ...deviceFields() }); } catch (_) { throw new Error(NO_SERVER); }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error || !data.session) {
           const err = new Error(data.error || "That code isn't right, or it has expired. Check your newest email, or ask for a new code.");
@@ -173,7 +177,7 @@
     });
     if (!outcome.ok) { if (outcome.error) setAuthMessage(outcome.error.message); return; }
     const { session, user } = outcome.result;
-    if (signup) return completeSignIn({ session, user }, "");
+    if (signup || login) return completeSignIn({ session, user }, "");
     // a reset code was accepted: the same thing the reset-password link does (this tab only, and only to set the new password)
     sessionStorage.setItem("agent1102_recovery", JSON.stringify({ a: session.access_token, r: session.refresh_token }));
     setMode("reset");
@@ -193,9 +197,19 @@
     if (signup && password !== confirmPassword) { setAuthMessage(confirmPassword ? "The two passwords don't match. Please type them again." : "Please type your password a second time to confirm it."); return; }
     busyAuthButton();
     try {
-      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, phone } : { email, password, name, phone });
+      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, phone, ...deviceFields() } : { email, password, name, phone, ...deviceFields() });
       const data = await res.json().catch(() => ({}));
       if (data.error) { setAuthMessage(data.error); authResend.hidden = !data.needsConfirmation; resetAuthButton(); return; }
+      if (data.needsDeviceVerification) {
+        // the password was right, but this browser hasn't been confirmed (or the new account's email hasn't): a code was emailed
+        const sentTo = data.email || email;
+        setAuthMessage(signup ? `Almost there! I sent a code to ${sentTo} to confirm your email. Enter the ${agent1102CodeDialog.length}-digit code and you'll be signed in. It can take a minute, and it may land in your spam folder.`
+          : `I don't recognise this device, so I sent a ${agent1102CodeDialog.length}-digit code to ${sentTo}. Enter it to finish signing in.`, true);
+        authResend.hidden = true;
+        resetAuthButton();
+        openEmailCode(sentTo, "login");
+        return;
+      }
       if (!data.session) {
         // Supabase's "Confirm email" setting is on: the account was created but
         // needs email confirmation before it gets a session.
@@ -256,7 +270,7 @@
     if (password !== confirmPassword) { setAuthMessage("The two passwords don't match. Please type them again."); return; }
     busyAuthButton();
     try {
-      const res = await postJson("/auth/password", { password, confirmPassword }, rec.a);
+      const res = await postJson("/auth/password", { password, confirmPassword, ...deviceFields() }, rec.a);
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { sessionStorage.removeItem("agent1102_recovery"); setMode("forgot"); setAuthMessage(LINK_EXPIRED); resetAuthButton(); return; }
       if (data.needsCurrentPassword) { setAuthMessage("I can't reset a password I don't know the current one for right now. Please contact the site owner for help."); resetAuthButton(); return; }
