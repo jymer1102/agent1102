@@ -267,9 +267,11 @@ module.exports = function registerAdmin(ctx) {
       if (!e164) { skipped++; continue; }
       if (++tried > 500) break;
       const { error } = await supabaseAdmin.auth.admin.updateUserById(u.id, { phone: e164 });
+      // The profiles table is the app's own record of the number, so it is saved there (as a COMPLETE row: name, email and phone) even
+      // when Supabase Auth refuses the number (already used by another account, say). Before, a refused number was not saved anywhere.
+      await ctx.profiles.ensure(u, { phone: e164 }).catch(() => {});
       if (error) { failed.push({ email: u.email || u.id.slice(0, 8), reason: String(error.message || "refused").slice(0, 140) }); continue; }
       updated++;
-      await supabaseAdmin.from("profiles").upsert({ id: u.id, phone: e164, updated_at: new Date().toISOString() }).then(() => {}, () => {});
     }
     usersCache.at = 0;
     await audit(req, "sync_phones", null, { updated, failed: failed.length });
