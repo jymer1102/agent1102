@@ -70,7 +70,7 @@ function boot(sb, { env = {} } = {}) {
   const pass = (req, res, next) => next();
   const L = { admin: pass, adminAsk: pass };
   const needUser = (req, res, next) => { const u = verified[(req.headers.authorization || "").split(" ")[1]]; if (!u) return res.status(401).json({ error: "sign in" }); req.user = u; next(); };
-  const ctx = { app, supabaseAdmin: sb, auth: { invalidate: id => invalidated.push(id) }, needUser, isAdmin: A.isAdmin, fail: (res, s, m) => res.status(s).json({ error: m }), L, TEXT_MODEL: "test-model", MSG: {} };
+  const ctx = { app, supabaseAdmin: sb, profiles: require("../lib/profiles").createProfiles({ supabaseAdmin: sb }), auth: { invalidate: id => invalidated.push(id) }, needUser, isAdmin: A.isAdmin, fail: (res, s, m) => res.status(s).json({ error: m }), L, TEXT_MODEL: "test-model", MSG: {} };
   require("../routes/admin")(ctx);
   require("../routes/announcements")(ctx);
   async function call(method, path, { token, body, params = {}, query = {} } = {}) {
@@ -271,6 +271,7 @@ const mkChats = () => [
     const synced = (await r.call("POST", "/admin/sync-phones", { token: "owner" })).json;
     assert.strictEqual(synced.updated, 1); assert.deepStrictEqual(sb.calls.updateUserById.at(-1), { id: ids.sam, attrs: { phone: "+13145550123" } });
     assert.strictEqual(sb.data.profiles[0].phone, "+13145550123");
+    assert(sb.data.profiles[0].email, "the saved profile is a complete row (it has the email), not just { id, phone }");
     const again = (await r.call("GET", "/admin/health", { token: "owner" })).json.checks;
     assert(again.find(c => c.id === "phones").ok && again.find(c => c.id === "author").ok);
     // a number Supabase refuses is reported with its reason, not hidden
@@ -279,6 +280,7 @@ const mkChats = () => [
     sb.auth.admin.updateUserById = async (id, attrs) => attrs.phone ? { data: null, error: { message: "Phone number already registered" } } : orig(id, attrs);
     const refused = (await r.call("POST", "/admin/sync-phones", { token: "owner" })).json;
     assert.strictEqual(refused.updated, 0); assert.strictEqual(refused.failed.length, 1); assert(/already registered/.test(refused.failed[0].reason));
+    assert(sb.data.profiles.some(p => p.id === "66666666-6666-4666-8666-666666666666" && p.phone === "+13145550123" && p.email === "dup@example.com"), "a number Supabase Auth refuses is still saved on the profile, with the email");
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);
