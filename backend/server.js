@@ -19,6 +19,7 @@ const security = require("./lib/security");
 const { createLimiter } = require("./lib/ratelimit");
 const { wrapAsyncRoutes } = require("./lib/asyncwrap");
 const { createUserMeta } = require("./lib/usermeta");
+const { createProfiles } = require("./lib/profiles");
 const { createSecretBox } = require("./lib/secrets");
 const { createUserSettings } = require("./lib/usersettings");
 const { createDevices } = require("./lib/devices");
@@ -267,6 +268,8 @@ const { SYSTEM_PROMPT, MATH_VISUALS_GUIDE } = require("./lib/system-prompt");
 // Supabase sends (confirm sign-up, reset password, confirm email change) is told to come back to <this>/auth/callback.
 const siteUrl = () => String(process.env.SITE_URL || "https://agent1102.jymer1102.com").split(",")[0].trim().replace(/\/+$/, "");
 const userMeta = createUserMeta({ supabaseAdmin, auth });
+// The one writer of the profiles table (always a complete row: name, email, phone, preferred name, picture).
+const profiles = createProfiles({ supabaseAdmin });
 // People can store their own AI key (Groq, OpenAI, Claude, Gemini...). It is encrypted with a key derived from KEY_ENCRYPTION_SECRET, or else from the service key.
 const secretBox = createSecretBox(process.env.KEY_ENCRYPTION_SECRET || process.env.SUPABASE_SERVICE_KEY);
 const userSettings = createUserSettings({ supabaseAdmin, box: secretBox, ttlMs: Number(process.env.SETTINGS_CACHE_MS) || 60 * 1000 }); // (the cache is cleared whenever the person saves a change; the env variable only lets tests shorten it)
@@ -275,7 +278,7 @@ const userSettings = createUserSettings({ supabaseAdmin, box: secretBox, ttlMs: 
 const devices = createDevices({ supabaseAdmin, enabled: String(process.env.DEVICE_VERIFICATION || "").toLowerCase() !== "off" });
 devices.probe().catch(() => {});
 const ctx = {
-  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, userSettings, devices, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
+  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, profiles, userSettings, devices, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
   TEXT_MODEL, VISION_MODEL, MAX_IMAGES_PER_REQUEST, SYSTEM_PROMPT, MATH_VISUALS_GUIDE, ROOT,
 };
 // Requests that call the AI run with the person's own AI (their key, and the model they chose) if they saved one; otherwise the shared key, as before.
