@@ -4,7 +4,7 @@ const express = require("express");
 const { toE164 } = require("../lib/phone");
 
 module.exports = function registerAuth(ctx) {
-const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl } = ctx;
+const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices } = ctx;
 
 // --- BANNED OR SUSPENDED ---
 // Supabase answers a banned person's sign-in / refresh with error code "user_banned" (its message is "User is banned").
@@ -33,6 +33,30 @@ function syncAuthPhone(user) {
   phoneTried.add(user.id);
   if (phoneTried.size > 5000) phoneTried.delete(phoneTried.values().next().value);
   saveAuthPhone(user.id, e164).then(saved => saved && supabaseAdmin.from("profiles").upsert({ id: user.id, phone: e164, updated_at: new Date().toISOString() }).then(() => {}, () => {}));
+}
+
+
+// --- NEW-DEVICE EMAIL CHECK ---
+// A correct password from a browser the account hasn't confirmed yet (lib/devices.js) is not enough: the session Supabase just made
+// is thrown away and a code is emailed instead. Typing the code (POST /auth/verify-code, type "login") signs the person in and
+// remembers the browser. The email is Supabase's "magic link" one, so its template must show the code ({{ .Token }}).
+// runs a rate limiter by hand (only when an email is really about to be sent); false = it already answered 429
+const passes = (limiter, req, res) => new Promise(resolve => { limiter(req, res, () => resolve(true)); res.once("finish", () => resolve(false)); });
+async function sendLoginCode(email) {
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${siteUrl()}/auth/callback` } });
+  return error || null;
+}
+// Ends the session Supabase just made (only this one: the person's other devices stay signed in) and emails the code. Always answers.
+async function requireDeviceCode(req, res, data, extra = {}) {
+  Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(data.session.access_token, "local")).catch(() => {});
+  if (!(await passes(L.emailAddr, req, res))) return;
+  const err = await sendLoginCode(data.user.email).catch(e => e);
+  if (err) {
+    console.warn(`Sign-in code not sent: status ${err.status}, code ${err.code || "(none)"}, message: ${String(err.message || "").slice(0, 200)}`);
+    if (err.status === 429 || /rate limit|for security purposes/i.test(err.message || "")) return res.status(429).json({ error: "I just sent a code. Please wait a minute before asking for another." });
+    return res.status(503).json({ error: "I couldn't email you a code right now. Please try again in a moment." });
+  }
+  res.json({ needsDeviceVerification: true, email: data.user.email, ...extra });
 }
 
 // --- AUTH ---
@@ -246,6 +270,12 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     if (!data.session) {
       return res.json({ user: data.user, session: null, needsConfirmation: true });
     }
+    // Supabase signed the new account in at once: "Confirm email" is off in its settings. The address has still not been proven, so
+    // the same emailed code is asked for here (and the browser is remembered once it is typed).
+    if (devices.enabled) {
+      await requireDeviceCode(req, res, data, { needsConfirmation: true, verifyType: "login", user: { email: data.user.email }, session: null });
+      return;
+    }
     res.json({ user: data.user, session: data.session });
   } catch (err) {
     console.error("Signup failed:", err);
@@ -269,6 +299,12 @@ app.post("/auth/login", L.loginIp, L.loginEmail, async (req, res) => {
       return bannedReply(res);
     }
     syncAuthPhone(data.user);
+    if (devices.enabled) {
+      let known = false;
+      try { known = await devices.isTrusted(data.user.id, req.body.deviceToken); }
+      catch (e) { console.warn("Device check failed, asking for a code instead:", e && e.message); }
+      if (!known) return requireDeviceCode(req, res, data);
+    }
     res.json({ user: data.user, session: data.session });
   } catch (err) {
     console.error("Login failed:", err);
@@ -277,5 +313,5 @@ app.post("/auth/login", L.loginIp, L.loginEmail, async (req, res) => {
 });
 
 // handed to the files that register after this one
-Object.assign(ctx, { AVATAR_MAX_BYTES });
+Object.assign(ctx, { AVATAR_MAX_BYTES, sendLoginCode, passes });
 };
