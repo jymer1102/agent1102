@@ -3,6 +3,7 @@
 
 module.exports = function registerScores(ctx) {
 const { app, supabaseAdmin, auth, MSG, fail, needUser, L, profiles } = ctx;
+const { splitName } = require("../lib/profiles");
 
 // The username stored next to each score comes from the user's profile
 async function getUsername(userId) {
@@ -68,9 +69,11 @@ app.get("/profile", needUser, async (req, res) => {
   }
   profiles.ensureOnce(req.user); // a missing or half-empty profile row is completed in the background
   const row = profileRes.data || {};
+  const meta = req.user.user_metadata || {};
+  const parts = meta.first_name || meta.last_name ? { first: meta.first_name || "", last: meta.last_name || "" } : splitName(meta.name || row.name || "");
   res.json({
     profile: {
-      name: row.name ?? null, email: row.email ?? null, phone: row.phone ?? null, avatar_url: row.avatar_url ?? null,
+      name: row.name ?? null, first_name: parts.first, last_name: parts.last, email: row.email ?? null, phone: row.phone ?? null, avatar_url: row.avatar_url ?? null,
       // what the AI calls this person: the account's own copy is the one the chat uses, so it wins
       preferred_name: (req.user.user_metadata && req.user.user_metadata.preferred_name) || row.preferred_name || "",
       ...(liveEmail ? { email: liveEmail } : {}),
