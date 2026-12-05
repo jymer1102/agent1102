@@ -1,9 +1,10 @@
 // Account changes that go through the emails Supabase sends.
 //   POST /auth/forgot          "Forgot password?": Supabase emails a link; the link brings the person back to choose a new one
-//   POST /auth/resend          send the sign-up confirmation email again
+//   POST /auth/resend          send the sign-up confirmation email again (type "login": the new-device sign-in code again)
 //   POST /auth/email/change    Supabase emails a confirmation link to the NEW address (and the old one, if "Secure email change" is on);
 //                              the address only changes once the link is opened
-//   POST /auth/verify-code     the emailed code (6 digits unless EMAIL_CODE_LENGTH says otherwise) from a sign-up or reset email (when the email template includes the code): signs the person in
+//   POST /auth/verify-code     the emailed code (6 digits unless EMAIL_CODE_LENGTH says otherwise) from a sign-up, reset or new-device sign-in email (when the email template includes the code): signs the person in,
+//                              and remembers the browser (deviceToken) so it isn't asked again
 //   POST /auth/password/code   Supabase emails a 6-digit code to the person's current address
 //   POST /auth/password        set the new password, with that code (or straight after opening a reset-password link). If Supabase is set to
 //                              "Require current password when updating", the old password goes along too (currentPassword)
@@ -13,7 +14,7 @@
 const { asUser, looksLikeEmail, maskEmail } = require("../lib/gotrue");
 
 module.exports = function (ctx) {
-  const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, friendlyAuthError, L, siteUrl } = ctx;
+  const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, friendlyAuthError, L, siteUrl, devices, sendLoginCode } = ctx;
 
   // How many digits the emailed codes have: 6 unless EMAIL_CODE_LENGTH says otherwise (6 to 10). How many digits Supabase puts in
   // the email is its own setting: Authentication -> Sign In / Providers -> Email -> "Email OTP Length". The two have to match, or a
@@ -67,7 +68,9 @@ module.exports = function (ctx) {
     const email = typeof (req.body || {}).email === "string" ? req.body.email.trim() : "";
     if (!looksLikeEmail(email)) return res.status(400).json({ error: "Please type the email address you signed up with." });
     try {
-      const { error } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: callback() } });
+      const { error } = (req.body || {}).type === "login"
+        ? { error: await sendLoginCode(email) } // the new-device code (nothing is sent for an address with no account)
+        : await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: callback() } });
       if (error && (error.status === 429 || /rate limit|for security purposes/i.test(error.message || ""))) {
         return res.status(429).json({ error: "I just sent one. Please wait a minute before asking for another." });
       }
@@ -84,10 +87,11 @@ module.exports = function (ctx) {
     if (!looksLikeEmail(email)) return res.status(400).json({ error: "Please type the email address the code was sent to." });
     const token = typeof body.code === "string" ? body.code.replace(/\s+/g, "") : "";
     if (!CODE_RE.test(token)) return res.status(400).json({ error: CODE_SHAPE });
-    const type = body.type === "recovery" ? "recovery" : body.type === "signup" ? "signup" : "";
+    const type = body.type === "recovery" ? "recovery" : body.type === "signup" ? "signup" : body.type === "login" ? "login" : "";
     if (!type) return res.status(400).json({ error: MSG.badRequest });
     try {
-      const { data, error } = await supabase.auth.verifyOtp({ email, token, type });
+      // a new-device sign-in code is Supabase's "email" one-time code
+      const { data, error } = await supabase.auth.verifyOtp({ email, token, type: type === "login" ? "email" : type });
       if (error) {
         if (String(error.code || "").toLowerCase() === "user_banned" || /\bbanned\b/i.test(String(error.message || ""))) return res.status(403).json({ error: MSG.banned, code: "user_banned" });
         if (error.status === 429) return res.status(429).json({ error: "Too many attempts. Please wait a minute and try again." });
@@ -99,6 +103,8 @@ module.exports = function (ctx) {
         Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(data.session.access_token, "global")).catch(() => {});
         return res.status(403).json({ error: MSG.banned, code: "user_banned" });
       }
+      // The code came from this person's mailbox, so this browser is now confirmed (unless they said it's a shared computer)
+      if (devices.enabled && body.trustDevice !== false) await devices.trust(data.user.id, body.deviceToken, req.headers["user-agent"]);
       res.json({ session: data.session, user: data.user });
     } catch (e) {
       console.error("Code check failed:", e && e.message ? e.message : e);
@@ -145,6 +151,12 @@ module.exports = function (ctx) {
     const r = await asUser(tokenOf(req), "PUT", "/user", { body: { password, ...(nonce ? { nonce } : {}), ...(currentPassword ? { current_password: currentPassword } : {}) } });
     if (!r.ok) return sendProblem(res, r.error, "I couldn't change your password. Please try again.", { showReason: true });
     auth.invalidate(req.user.id);
+    // Devices confirmed under the old password are forgotten, and the one changing it now is confirmed (a thief who knew the old
+    // password has to confirm by email again).
+    if (devices.enabled) {
+      await devices.revokeAll(req.user.id);
+      if ((req.body || {}).trustDevice !== false) await devices.trust(req.user.id, (req.body || {}).deviceToken, req.headers["user-agent"]);
+    }
     // a new password should end every OTHER signed-in session (a thief's, or an old phone); this one stays
     Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(tokenOf(req), "others")).catch(e => console.warn("Signing out other sessions failed:", e.message));
     res.json({ ok: true });
