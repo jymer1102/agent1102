@@ -26,6 +26,21 @@ function cleanPreferredName(input) {
   return input.replace(/[\p{Cc}<>`]/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_PREFERRED);
 }
 
+// First and last name. They are kept on the account as first_name and last_name, and joined into `name` (what the rest of the app,
+// the profiles table and saved chats use). Each part is one short plain line.
+const MAX_NAME_PART = 30; // two parts + a space stay inside the 60-character limit on a full name
+function cleanNamePart(input) {
+  if (typeof input !== "string") return "";
+  return input.replace(/[\p{Cc}<>`]/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_NAME_PART);
+}
+const joinName = (first, last) => [cleanNamePart(first), cleanNamePart(last)].filter(Boolean).join(" ");
+// "Mary Jane Watson" -> first "Mary", last "Jane Watson" (for accounts made before the two boxes existed)
+function splitName(full) {
+  const t = typeof full === "string" ? full.replace(/\s+/g, " ").trim() : "";
+  const i = t.indexOf(" ");
+  return i < 0 ? { first: t, last: "" } : { first: t.slice(0, i), last: t.slice(i + 1) };
+}
+
 function createProfiles({ supabaseAdmin }) {
   // Writes one row. `row` must contain the id.
   async function write(row) {
@@ -78,4 +93,4 @@ function createProfiles({ supabaseAdmin }) {
   return { ensure, ensureOnce, write };
 }
 
-module.exports = { createProfiles, cleanPreferredName, MAX_PREFERRED, isMissingColumn };
+module.exports = { createProfiles, cleanPreferredName, MAX_PREFERRED, isMissingColumn, cleanNamePart, joinName, splitName, MAX_NAME_PART };
