@@ -1116,3 +1116,8 @@ header .header-title {
     background-repeat:no-repeat; background-position:right 5px bottom 5px; background-size:12px 12px;
   }
 }
+
+/* Settings -> AI: the key section's drop-down and extra boxes sit one under the other, like the rest of the page */
+.key-section { display:flex; flex-direction:column; gap:0.6rem; }
+.key-section select.modal-input { cursor:pointer; }
+.key-section [hidden] { display:none; }
