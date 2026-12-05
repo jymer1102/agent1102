@@ -1,6 +1,6 @@
 // ============================================================
 //  Settings: the window opened from the button at the bottom of the sidebar.
-//    Profile      picture (with a small x to remove it), username, email, password
+//    Profile      picture (with a small x to remove it), username, preferred name (what the AI calls you), email, password
 //    AI           how the AI should talk to you, what it should know about you, saved memories,
 //                 and your own Groq API key (the "Suggested" option)
 //    Danger Zone  log out, delete account
@@ -80,6 +80,7 @@
     if (typeof closeSidebarFn === "function") closeSidebarFn(); // on a phone the sidebar covers the screen
     returnFocus = document.activeElement;
     $("profile-name").value = localStorage.getItem("agent1102_name") || "";
+    $("profile-preferred").value = localStorage.getItem("agent1102_preferred") || "";
     $("profile-email").value = "";
     resetPasswordForm();
     say($("profile-msg"), "");
@@ -92,7 +93,7 @@
   function closeSettings() {
     if (!isOpen()) return;
     settingsModal.classList.remove("open");
-    resetPasswordForm(); $("groq-key").value = ""; // nothing secret is left sitting in a hidden box
+    resetPasswordForm(); $("ai-key").value = ""; // nothing secret is left sitting in a hidden box
     hidePasswords();
     // Put focus back where it came from. The Settings button lives in the sidebar, which closed when this window opened, so it usually
     // can't take focus any more: then use the button that opens the sidebar. (Check that the focus really landed: a hidden element
@@ -149,6 +150,12 @@
     saveProfileField($("save-name"), { name }, "Username saved.", () => setDisplayName(name));
   });
 
+  // Preferred name: what the AI calls the person. Empty is allowed: it clears it, and the AI then uses no name.
+  $("save-preferred").addEventListener("click", () => {
+    const preferredName = $("profile-preferred").value.trim();
+    saveProfileField($("save-preferred"), { preferredName }, preferredName ? "Preferred name saved. The AI will call you that." : "Preferred name cleared.", () => setPreferredName(preferredName));
+  });
+
   // Change email: Supabase emails a confirmation link to the NEW address. The address only changes once that link is opened.
   $("save-email").addEventListener("click", () => busy($("save-email"), async () => {
     const email = $("profile-email").value.trim();
@@ -180,7 +187,8 @@
   const currentPassword = () => $("profile-password-current").value;
   let currentNeeded = false; // set once Supabase has asked for it, after which it can't be left empty
   const currentPasswordShowing = () => currentNeeded;
-  const passwordBody = extra => ({ password: newPassword(), confirmPassword: newPasswordAgain(), ...(currentPassword() ? { currentPassword: currentPassword() } : {}), ...extra });
+  // (deviceToken + trustDevice: once the password is changed with an emailed code, this browser is remembered so it isn't asked for another code at its next sign-in)
+  const passwordBody = extra => ({ password: newPassword(), confirmPassword: newPasswordAgain(), ...(currentPassword() ? { currentPassword: currentPassword() } : {}), deviceToken: agent1102Session.deviceToken(), trustDevice: agent1102Session.stay(), ...extra });
   function askForCurrentPassword(wasWrong) {
     currentNeeded = true;
     $("profile-password-current").scrollIntoView({ block: "center", behavior: "smooth" });
@@ -248,22 +256,76 @@
   const talkBox = $("ai-talk"), aboutBox = $("ai-about"), aiMsg = $("ai-msg");
   let aiLoaded = false;
 
-  function showGroqStatus(groq) {
-    const hasKey = !!(groq && groq.hasKey), unreadable = !!(groq && groq.unreadable);
-    $("groq-status").textContent = hasKey ? `Using your own key (ending in ${groq.last4}).`
-      : unreadable ? "Your saved key can't be read any more, so the shared key is being used. Please paste your key again."
-      : "Using the shared key.";
-    $("groq-status").classList.toggle("own", hasKey);
-    $("groq-remove").hidden = !(hasKey || unreadable); // an unreadable key can still be removed
+  // ---------- AI: your own AI key (any service the server lists) ----------
+  const providerSel = $("ai-provider"), providerNote = $("ai-provider-note"), baseBox = $("ai-base-url"), modelBox = $("ai-model");
+  const keyBox = $("ai-key"), keyMsg = $("ai-key-msg"), keyStatus = $("ai-key-status"), keyRemove = $("ai-key-remove"), keySteps = $("ai-key-steps");
+  let providerList = [];         // the services GET /settings says are on offer (Groq first)
+  let savedAi = { hasKey: false }; // what is saved for this person: which service, its last 4 characters, model, address (never the key itself)
+  const providerById = id => providerList.find(p => p.id === id) || null;
+
+  function fillProviders(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    providerList = list;
+    const keep = providerSel.value;
+    providerSel.textContent = "";
+    for (const p of list) {
+      const o = document.createElement("option");
+      o.value = p.id; o.textContent = p.name + (p.suggested ? " (suggested)" : "");
+      providerSel.append(o);
+    }
+    providerSel.value = list.some(p => p.id === keep) ? keep : (list.find(p => p.suggested) || list[0]).id;
   }
 
-  function applySettings(s, { fillText } = { fillText: true }) {
+  // the hints under the key boxes for whichever service is chosen
+  function showProvider() {
+    const p = providerById(providerSel.value);
+    if (!p) return;
+    const saved = savedAi.hasKey && savedAi.provider === p.id;
+    keyBox.placeholder = saved ? "Paste a new key to replace the saved one" : (p.keyPlaceholder || "Paste your API key");
+    modelBox.placeholder = p.needsBaseUrl ? "Model name (required)" : p.defaultModel ? `Model name (optional, default ${p.defaultModel})` : "Model name (optional)";
+    baseBox.hidden = !p.needsBaseUrl;
+    providerNote.textContent = p.note || "";
+    keySteps.textContent = "";
+    const step = (...nodes) => { const li = document.createElement("li"); li.append(...nodes); keySteps.append(li); };
+    if (p.keyUrl) {
+      const a = document.createElement("a");
+      a.href = p.keyUrl; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = `${p.short}'s keys page`;
+      step("Open ", a, " and sign in (or create a free account).");
+    } else step("Sign in to your AI service and find the page where it lists your API keys.");
+    step("Create a new key and copy the whole thing.");
+    step("Paste it in the box above and press Save key.");
+  }
+
+  function showKeyStatus(ai) {
+    const hasKey = !!(ai && ai.hasKey), unreadable = !!(ai && ai.unreadable);
+    const p = ai && providerById(ai.provider);
+    keyStatus.textContent = hasKey ? `Using your own ${p ? p.short : "AI"} key (ending in ${ai.last4})${ai.model ? `, model ${ai.model}` : ""}.`
+      : unreadable ? "Your saved key can't be read any more, so the shared key is being used. Please paste your key again."
+      : "Using the shared key.";
+    keyStatus.classList.toggle("own", hasKey);
+    keyRemove.hidden = !(hasKey || unreadable); // an unreadable key can still be removed
+  }
+
+  // puts the saved choice into the boxes (the key box itself is never filled: the key is not sent back)
+  function showSavedAi(ai) {
+    savedAi = ai || { hasKey: false };
+    if ((savedAi.hasKey || savedAi.unreadable) && providerById(savedAi.provider)) providerSel.value = savedAi.provider;
+    const same = savedAi.hasKey && providerSel.value === savedAi.provider;
+    modelBox.value = same ? (savedAi.model || "") : "";
+    baseBox.value = same ? (savedAi.baseUrl || "") : "";
+    keyBox.value = "";
+    showProvider();
+    showKeyStatus(savedAi);
+  }
+
+  function applySettings(s, { fillText = true, syncKey = true } = {}) {
+    fillProviders(s.providers);
     if (fillText) { talkBox.value = s.talkStyle || ""; aboutBox.value = s.aboutMe || ""; }
-    showGroqStatus(s.groq);
+    if (syncKey) showSavedAi(s.ai);
     const off = !s.available;
-    [$("ai-save"), $("groq-save")].forEach(b => { b.disabled = off; });
+    [$("ai-save"), $("ai-key-save")].forEach(b => { b.disabled = off; });
     if (off) say(aiMsg, "Saving preferences isn't set up on this server yet. The site owner needs to run supabase/settings.sql once.", "err");
-    else if (!s.canStoreKey) say($("groq-msg"), "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET.", "err");
+    else if (!s.canStoreKey) say(keyMsg, "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET.", "err");
   }
 
   async function loadAi() {
@@ -280,32 +342,41 @@
     say(aiMsg, "");
     try {
       const s = await api("POST", "/settings/ai", { talkStyle: talkBox.value, aboutMe: aboutBox.value });
-      applySettings(s, { fillText: false });
+      applySettings(s, { fillText: false, syncKey: false });
       say(aiMsg, "Saved. The AI will follow these from your next message.", "ok");
     } catch (e) { say(aiMsg, e.message, "err"); }
   }));
 
-  // ---------- AI: your own Groq key ----------
-  const keyBox = $("groq-key"), keyMsg = $("groq-msg");
-
-  $("groq-save").addEventListener("click", () => busy($("groq-save"), async () => {
+  providerSel.addEventListener("change", () => {
+    const same = savedAi.hasKey && providerSel.value === savedAi.provider;
+    modelBox.value = same ? (savedAi.model || "") : "";
+    baseBox.value = same ? (savedAi.baseUrl || "") : "";
     say(keyMsg, "");
-    const key = keyBox.value.trim();
-    if (!key) return say(keyMsg, "Paste your Groq API key first.", "err");
-    say(keyMsg, "Checking your key with Groq...");
+    showProvider();
+  });
+
+  $("ai-key-save").addEventListener("click", () => busy($("ai-key-save"), async () => {
+    say(keyMsg, "");
+    const p = providerById(providerSel.value);
+    if (!p) return say(keyMsg, "Choose an AI service first.", "err");
+    const key = keyBox.value.trim(), model = modelBox.value.trim(), baseUrl = p.needsBaseUrl ? baseBox.value.trim() : "";
+    // with no key typed, this only changes the model of the key that is already saved (same service, same address)
+    const sameSaved = savedAi.hasKey && savedAi.provider === p.id && (!p.needsBaseUrl || savedAi.baseUrl === baseUrl);
+    if (!key && !sameSaved) return say(keyMsg, `Paste your ${p.needsBaseUrl ? "" : p.short + " "}API key first.`, "err");
+    if (key) say(keyMsg, `Checking your key with ${p.needsBaseUrl ? "your AI service" : p.short}...`);
     try {
-      const s = await api("POST", "/settings/groq-key", { key });
+      const s = await api("POST", "/settings/key", { provider: p.id, key, model, baseUrl });
       keyBox.value = ""; hidePasswords();
       applySettings(s, { fillText: false });
-      say(keyMsg, "Key saved. The AI now uses your own usage limits.", "ok");
+      say(keyMsg, key ? "Key saved. The AI now uses your own usage limits." : "Model saved.", "ok");
     } catch (e) { say(keyMsg, e.message, "err"); }
   }));
 
-  $("groq-remove").addEventListener("click", () => busy($("groq-remove"), async () => {
+  keyRemove.addEventListener("click", () => busy(keyRemove, async () => {
     if (!confirm("Remove your key? The AI will go back to the shared key and its limits.")) return;
     say(keyMsg, "");
     try {
-      const s = await api("DELETE", "/settings/groq-key");
+      const s = await api("DELETE", "/settings/key");
       applySettings(s, { fillText: false });
       say(keyMsg, "Your key was removed. The AI is using the shared key again.", "ok");
     } catch (e) { say(keyMsg, e.message, "err"); }
@@ -368,7 +439,7 @@
   function explainMovedCommand(text) {
     const user = window.addMsg("user", String(text).trim(), null, history.length);
     const box = $("input"); if (box) box.value = "";
-    const ai = window.addMsg("ai", "Those commands moved into **Settings**. Tap your name at the bottom of the sidebar, then open **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own Groq API key.", null, history.length);
+    const ai = window.addMsg("ai", "Those commands moved into **Settings**. Tap your name at the bottom of the sidebar, then open **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own AI API key.", null, history.length);
     const retry = ai && ai.querySelector(".retry-btn"); if (retry) retry.remove();
     return { user, ai };
   }
@@ -376,6 +447,6 @@
   // ---------- reset when the account changes ----------
   window.agent1102Settings = {
     open: openSettings, close: closeSettings, isMovedCommand, explainMovedCommand,
-    forgetLoaded() { aiLoaded = false; talkBox.value = ""; aboutBox.value = ""; keyBox.value = ""; showGroqStatus(null); say(aiMsg, ""); say(keyMsg, ""); },
+    forgetLoaded() { aiLoaded = false; talkBox.value = ""; aboutBox.value = ""; keyBox.value = ""; modelBox.value = ""; baseBox.value = ""; savedAi = { hasKey: false }; showKeyStatus(savedAi); showProvider(); say(aiMsg, ""); say(keyMsg, ""); },
   };
 })();
