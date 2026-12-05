@@ -26,6 +26,10 @@ alter table public.profiles add column if not exists email text;
 alter table public.profiles add column if not exists phone text;
 alter table public.profiles add column if not exists avatar_url text;
 alter table public.profiles add column if not exists updated_at timestamptz not null default now();
+-- what the AI calls the person (sign-up and Settings -> Profile), and their best scores (kept up to date by the triggers further down)
+alter table public.profiles add column if not exists preferred_name text;
+alter table public.profiles add column if not exists trex_high_score integer not null default 0;
+alter table public.profiles add column if not exists pacman_high_score integer not null default 0;
 
 -- ---------------------------------------------------------------- saved chats
 -- Each row says who wrote it: user_id is the exact account (and is what every lookup uses); author is that person's name,
@@ -82,6 +86,14 @@ create table if not exists public.pacman_highscores (
   updated_at  timestamptz not null default now()
 );
 
+-- for score tables that were made by hand: make sure every column the server writes is there
+alter table public.trex_highscores   add column if not exists username   text;
+alter table public.trex_highscores   add column if not exists high_score integer not null default 0;
+alter table public.trex_highscores   add column if not exists updated_at timestamptz not null default now();
+alter table public.pacman_highscores add column if not exists username   text;
+alter table public.pacman_highscores add column if not exists high_score integer not null default 0;
+alter table public.pacman_highscores add column if not exists updated_at timestamptz not null default now();
+
 -- ---------------------------------------------------------------- locking the tables to the server
 -- Row Level Security ON with NO policies = nobody can read or write these tables from a browser or with the public
 -- (anon) key. Only the server can, because it uses the service_role key, which bypasses RLS, and it always filters
@@ -91,3 +103,88 @@ alter table public.profiles          enable row level security;
 alter table public.chats             enable row level security;
 alter table public.trex_highscores   enable row level security;
 alter table public.pacman_highscores enable row level security;
+
+-- ================================================================ profiles: complete rows, scores, phone numbers
+-- (added December 2026. Safe to run again.)
+
+-- ---------------------------------------------------------------- 1. every account gets a complete profile row
+-- Older code saved a phone number as a row holding ONLY { id, phone }, so some rows have a number and no name or email.
+-- This makes a row for every account that has none, and fills in what is missing from the account itself (auth.users).
+-- auth.users keeps a phone number as digits only ("13145550123"); the profile shows it with a "+" ("+13145550123").
+insert into public.profiles (id, email, name, phone)
+select u.id,
+       u.email,
+       nullif(coalesce(u.raw_user_meta_data->>'name', u.raw_user_meta_data->>'full_name'), ''),
+       case when coalesce(regexp_replace(u.phone, '\D', '', 'g'), '') <> '' then '+' || regexp_replace(u.phone, '\D', '', 'g') end
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id = u.id);
+
+update public.profiles p
+set email = coalesce(nullif(p.email, ''), u.email),
+    name  = coalesce(nullif(p.name, ''), nullif(coalesce(u.raw_user_meta_data->>'name', u.raw_user_meta_data->>'full_name'), '')),
+    phone = coalesce(
+              case when coalesce(regexp_replace(u.phone, '\D', '', 'g'), '') <> '' then '+' || regexp_replace(u.phone, '\D', '', 'g') end,
+              nullif(p.phone, '')),
+    preferred_name = coalesce(nullif(p.preferred_name, ''), nullif(left(u.raw_user_meta_data->>'preferred_name', 40), '')),
+    updated_at = now()
+from auth.users u
+where u.id = p.id
+  and (   coalesce(p.email, '') = '' or coalesce(p.name, '') = '' or coalesce(p.phone, '') = ''
+       or (coalesce(regexp_replace(u.phone, '\D', '', 'g'), '') <> '' and p.phone is distinct from '+' || regexp_replace(u.phone, '\D', '', 'g'))
+       or (coalesce(p.preferred_name, '') = '' and coalesce(u.raw_user_meta_data->>'preferred_name', '') <> ''));
+
+-- ---------------------------------------------------------------- 2. high scores show on the profile
+-- The server writes a score to trex_highscores / pacman_highscores. These triggers copy it onto the person's profile row
+-- (making the row if it is missing), so both scores are visible in Table Editor -> profiles.
+create or replace function public.copy_game_score_to_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.profiles (id, email, name, phone)
+  select u.id, u.email,
+         nullif(coalesce(u.raw_user_meta_data->>'name', u.raw_user_meta_data->>'full_name'), ''),
+         case when coalesce(regexp_replace(u.phone, '\D', '', 'g'), '') <> '' then '+' || regexp_replace(u.phone, '\D', '', 'g') end
+  from auth.users u
+  where u.id = new.user_id
+  on conflict (id) do nothing;
+
+  if tg_table_name = 'trex_highscores' then
+    update public.profiles set trex_high_score = new.high_score, updated_at = now() where id = new.user_id;
+  else
+    update public.profiles set pacman_high_score = new.high_score, updated_at = now() where id = new.user_id;
+  end if;
+  return new;
+end;
+$$;
+-- only the triggers use it: nobody can call it through the API
+revoke all on function public.copy_game_score_to_profile() from public, anon, authenticated;
+
+drop trigger if exists trex_score_to_profile on public.trex_highscores;
+create trigger trex_score_to_profile
+  after insert or update of high_score on public.trex_highscores
+  for each row execute function public.copy_game_score_to_profile();
+
+drop trigger if exists pacman_score_to_profile on public.pacman_highscores;
+create trigger pacman_score_to_profile
+  after insert or update of high_score on public.pacman_highscores
+  for each row execute function public.copy_game_score_to_profile();
+
+-- scores that were saved before today
+update public.profiles p set trex_high_score = t.high_score
+from public.trex_highscores t where t.user_id = p.id and p.trex_high_score is distinct from t.high_score;
+update public.profiles p set pacman_high_score = g.high_score
+from public.pacman_highscores g where g.user_id = p.id and p.pacman_high_score is distinct from g.high_score;
+
+-- ---------------------------------------------------------------- 3. CHECK, do not run blindly: profile rows that are still empty
+-- After the steps above, a row with a phone number and no email AND no name belongs to an account that has neither in
+-- Authentication -> Users either. That is what a phone-only sign-up looks like. The app only signs people up with an email, so these
+-- were made some other way: see the note about turning off the Phone provider in Authentication -> Providers.
+--   select p.id, p.phone, u.created_at, u.last_sign_in_at
+--   from public.profiles p join auth.users u on u.id = p.id
+--   where coalesce(p.email, '') = '' and coalesce(p.name, '') = ''
+--   order by u.created_at desc;
+-- And to see whether something else of yours (a trigger on auth.users, say) is making profile rows:
+--   select event_object_table, trigger_name, action_statement from information_schema.triggers where event_object_schema in ('auth', 'public');
