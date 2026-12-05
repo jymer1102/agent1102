@@ -42,28 +42,34 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     assert.strictEqual(txt(app.$("#auth-submit")), "Sign In");
     assert(shown(app.$("#auth-social")) && shown(app.$("#auth-stay-label")));
   }));
-  await t("sign-up adds name, phone and confirm-password; going back to sign-in removes them", () => withApp(signedOut(), async app => {
+  await t("sign-up adds first and last name, phone and confirm-password; going back to sign-in removes them", () => withApp(signedOut(), async app => {
     app.$("#auth-toggle").click();
-    assert(shown(app.$("#auth-name")) && shown(app.$("#auth-phone")) && shown(app.$("#auth-confirm-wrap")));
+    assert(shown(app.$("#auth-name-row")) && shown(app.$("#auth-first")) && shown(app.$("#auth-last")) && shown(app.$("#auth-phone")) && shown(app.$("#auth-confirm-wrap")));
     assert(!shown(app.$("#auth-forgot")), "no 'Forgot password?' while creating an account");
     assert.strictEqual(txt(app.$("#auth-submit")), "Sign Up"); assert.strictEqual(app.$("#auth-password").autocomplete, "new-password");
     app.$("#auth-toggle").click();
-    assert(!shown(app.$("#auth-name")) && !shown(app.$("#auth-confirm-wrap")) && shown(app.$("#auth-forgot")));
+    assert(!shown(app.$("#auth-name-row")) && !shown(app.$("#auth-confirm-wrap")) && shown(app.$("#auth-forgot")));
     assert.strictEqual(app.$("#auth-password").autocomplete, "current-password");
   }));
   await t("sign-up: the two passwords must match; nothing is sent until they do, and the request carries the confirmation", () => withApp(signedOut({ routes: { "/auth/signup": b => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
-    fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1");
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1");
     app.$("#auth-submit").click(); await app.sleep(30);
     assert(/second time/.test(txt(app.$("#auth-error"))), "asks for the confirmation"); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "different"); app.$("#auth-submit").click(); await app.sleep(30);
     assert(/don't match/.test(txt(app.$("#auth-error")))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50);
-    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", preferredName: "", phone: "" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia Park", firstName: "Nia", lastName: "Park", preferredName: "", phone: "" });
+  }));
+  await t("sign-up needs BOTH a first and a last name: with one missing nothing is sent and the message says so", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
+    app.$("#auth-toggle").click();
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
+    app.$("#auth-submit").click(); await app.sleep(30);
+    assert(/first name, last name/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error"))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
   }));
   await t("after sign-up: says a confirmation email was sent, in green, offers to resend it, and opens the 6-digit code window for that address", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
-    fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
     app.$("#auth-submit").click(); await app.sleep(50);
     assert(/confirmation email to nia@x\.co/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error")));
     assert(app.$("#auth-error").classList.contains("info"), "good news is green, not red");
@@ -272,7 +278,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   }));
 
   console.log("\nsign-up and reset codes (full-screen window on the sign-in screen)");
-  const signUp = async app => { app.$("#auth-toggle").click(); fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
+  const signUp = async app => { app.$("#auth-toggle").click(); fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
   await t("sign-up code: six digits go to the server with the address and 'signup'; success signs them in and closes the window", () => withApp(signedOut({ routes: {
     "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
     await signUp(app); typeDigits(app, "654321"); await app.sleep(60);
