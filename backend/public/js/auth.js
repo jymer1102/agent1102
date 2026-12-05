@@ -78,7 +78,7 @@
   document.getElementById("github-btn").addEventListener("click", () => { agent1102Session.begin(authStay.checked); window.location.href = `${BACKEND_URL}/auth/oauth/github`; });
 
   // The sign-in box has four modes, and this one function decides what each of them shows:
-  //   signin  email + password                 signup  name, email, password + confirm
+  //   signin  email + password                 signup  name, preferred name (optional), phone (optional), email, password + confirm
   //   forgot  email only: emails a reset link  reset   a new password + confirm, after opening that link
   let mode = "signin";
   const SUBMIT_TEXT = { signin: "Sign In", signup: "Sign Up", forgot: "Send reset link", reset: "Save new password" };
@@ -91,6 +91,7 @@
     mode = next;
     const signup = next === "signup", forgot = next === "forgot", reset = next === "reset", plain = next === "signin" || signup;
     authName.style.display = signup ? "block" : "none";
+    authPreferred.style.display = signup ? "block" : "none";
     authPhone.style.display = signup ? "block" : "none";
     authEmail.style.display = reset ? "none" : "block";
     authPasswordWrap.style.display = forgot ? "none" : "flex";
@@ -144,6 +145,7 @@
     localStorage.setItem("agent1102_token", userToken);
     localStorage.setItem("agent1102_refresh_token", data.session.refresh_token);
     localStorage.setItem("agent1102_name", data.user?.user_metadata?.name || name || "");
+    setPreferredName(data.user?.user_metadata?.preferred_name || "");
     setDisplayName(localStorage.getItem("agent1102_name")); // the name on the sidebar's Settings button
     hidePasswords();
     showApp();
@@ -193,11 +195,12 @@
     const confirmPassword = authConfirm.value.trim();
     const name = authName.value.trim();
     const phone = authPhone.value.trim();
+    const preferredName = authPreferred.value.trim(); // what the AI calls the person (optional)
     if (!email || !password || (signup && !name)) { setAuthMessage(signup ? "Please fill in your name, email and password." : "Please enter your email and password."); return; }
     if (signup && password !== confirmPassword) { setAuthMessage(confirmPassword ? "The two passwords don't match. Please type them again." : "Please type your password a second time to confirm it."); return; }
     busyAuthButton();
     try {
-      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, phone, ...deviceFields() } : { email, password, name, phone, ...deviceFields() });
+      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, preferredName, phone, ...deviceFields() } : { email, password, name, phone, ...deviceFields() });
       const data = await res.json().catch(() => ({}));
       if (data.error) { setAuthMessage(data.error); authResend.hidden = !data.needsConfirmation; resetAuthButton(); return; }
       if (data.needsDeviceVerification) {
