@@ -31,6 +31,13 @@
     if (name) localStorage.setItem("agent1102_name", name); else localStorage.removeItem("agent1102_name");
     document.getElementById("settings-name").textContent = name || "Account";
   }
+  // What the AI calls this person (Settings -> Profile -> Preferred name). Kept so the box is filled the moment Settings opens.
+  function setPreferredName(name) {
+    name = String(name || "").trim();
+    if (name) localStorage.setItem("agent1102_preferred", name); else localStorage.removeItem("agent1102_preferred");
+    const box = document.getElementById("profile-preferred");
+    if (box && document.activeElement !== box) box.value = name; // (never overwrite what someone is typing right now)
+  }
   function setAccountEmail(email) {
     document.getElementById("profile-email-current").textContent = email || "\u2014";
   }
@@ -39,7 +46,7 @@
     document.getElementById("profile-email-pending").hidden = !email;
     document.getElementById("profile-email-pending-address").textContent = email || "";
   }
-  function clearAccountDisplay() { setDisplayName(""); setAccountEmail(""); setPendingEmail(""); }
+  function clearAccountDisplay() { setDisplayName(""); setPreferredName(""); setAccountEmail(""); setPendingEmail(""); }
   setDisplayName(localStorage.getItem("agent1102_name"));
 
   // Show the cached picture immediately. (Older versions cached the image itself as base64, so only trust real URLs.)
@@ -54,6 +61,7 @@
       const { profile } = await res.json();
       setAvatar(profile?.avatar_url || null);
       if (profile?.name) setDisplayName(profile.name);
+      setPreferredName(profile?.preferred_name || "");
       setAccountEmail(profile?.email || "");
       setPendingEmail(profile?.pendingEmail || "");
     } catch { /* network error: keep whatever is cached */ }
