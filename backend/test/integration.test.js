@@ -703,6 +703,43 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     }
     assert.strictEqual(phoneWrites.length, 0); assert.strictEqual(lastOf("signup").body.data.phone, undefined);
   });
+  await t("sign-up saves a COMPLETE profile row (name, email, preferred name), also with no phone number", async () => {
+    profileWrites.length = 0; phoneWrites.length = 0;
+    const r = await send("POST", "/auth/signup", { body: { email: "pref@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Robert", preferredName: "  Bobby  " } });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(lastOf("signup").body.data.preferred_name, "Bobby", "the account carries the preferred name (trimmed)");
+    const row = profileWrites.find(w => w.body.email === "pref@x.co");
+    assert(row, "a profile row was written even though no phone was typed");
+    assert.strictEqual(row.body.name, "Robert"); assert.strictEqual(row.body.preferred_name, "Bobby");
+    assert.strictEqual(phoneWrites.length, 0);
+  });
+  await t("a preferred name that is too long is refused at sign-up; a blank one is simply left out", async () => {
+    const before = authCalls.filter(c => c.what === "signup").length;
+    const long = await send("POST", "/auth/signup", { body: { email: "long@x.co", password: "longenough1", confirmPassword: "longenough1", name: "L", preferredName: "x".repeat(41) } });
+    assert.strictEqual(long.status, 400); assert(/preferred name/i.test((await long.json()).error));
+    assert.strictEqual(callsOf("signup").length - before, 0);
+    await send("POST", "/auth/signup", { body: { email: "blank@x.co", password: "longenough1", confirmPassword: "longenough1", name: "B", preferredName: "   " } });
+    assert.strictEqual(lastOf("signup").body.data.preferred_name, undefined);
+  });
+  await t("/auth/update can change only the preferred name (and clear it); the name is left alone", async () => {
+    USER.user_metadata = { name: "Sam", style: { concise: true } }; adminUpdates.length = 0;
+    const r = await send("POST", "/auth/update", { token: TOKEN, body: { preferredName: "  Sammy <b> " } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(adminUpdates[adminUpdates.length - 1].user_metadata, { name: "Sam", style: { concise: true }, preferred_name: "Sammy b" }, "the < > characters are removed, nothing else changes");
+    const cleared = await send("POST", "/auth/update", { token: TOKEN, body: { preferredName: "" } });
+    assert.strictEqual(cleared.status, 200);
+    assert.strictEqual(adminUpdates[adminUpdates.length - 1].user_metadata.preferred_name, "");
+    for (const body of [{ preferredName: 5 }, { preferredName: "x".repeat(41) }, {}]) assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body));
+    USER.user_metadata = { name: "Sam" };
+  });
+  await t("the AI is told what to call the person, and only when they set one", async () => {
+    USER.user_metadata = { name: "Sam", preferred_name: "Sammy" }; await waitForCache();
+    await send("POST", "/chat", { token: TOKEN, body: { messages: [{ role: "user", content: "hello there" }] } });
+    assert(/<preferred_name>Sammy<\/preferred_name>/.test(sysOf()), "the preferred name is in the prompt");
+    USER.user_metadata = { name: "Sam" }; await waitForCache();
+    await send("POST", "/chat", { token: TOKEN, body: { messages: [{ role: "user", content: "hello again" }] } });
+    assert(!/preferred_name/.test(sysOf()), "no name set: no line about it");
+  });
   await t("signing up with an address that already has an account never touches anyone's phone (Supabase answers with no identities)", async () => {
     phoneWrites.length = 0; signupExisting = true;
     const r = await send("POST", "/auth/signup", { body: { email: "exists@x.co", password: "longenough1", confirmPassword: "longenough1", name: "E", phone: "+1 314 555 0100" } });
