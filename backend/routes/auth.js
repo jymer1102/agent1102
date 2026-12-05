@@ -2,9 +2,10 @@
 // (The code below is moved unchanged from the old single-file server.js; shared things arrive through `ctx`.)
 const express = require("express");
 const { toE164 } = require("../lib/phone");
+const { cleanPreferredName, MAX_PREFERRED } = require("../lib/profiles");
 
 module.exports = function registerAuth(ctx) {
-const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices } = ctx;
+const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices, profiles } = ctx;
 
 // --- BANNED OR SUSPENDED ---
 // Supabase answers a banned person's sign-in / refresh with error code "user_banned" (its message is "User is banned").
@@ -32,7 +33,9 @@ function syncAuthPhone(user) {
   if (!e164) return;
   phoneTried.add(user.id);
   if (phoneTried.size > 5000) phoneTried.delete(phoneTried.values().next().value);
-  saveAuthPhone(user.id, e164).then(saved => saved && supabaseAdmin.from("profiles").upsert({ id: user.id, phone: e164, updated_at: new Date().toISOString() }).then(() => {}, () => {}));
+  // (profiles.ensure writes the WHOLE row: name, email and phone together. It used to write just { id, phone }, which made rows with a phone number and nothing else.)
+  // (the number goes into the profile even when Supabase Auth refuses it, e.g. because another account already has it: the profile is the app's own record)
+  saveAuthPhone(user.id, e164).then(() => profiles.ensure(user, { phone: e164 })).catch(() => {});
 }
 
 
@@ -79,6 +82,7 @@ app.post("/auth/refresh", L.refresh, async (req, res) => {
     return bannedReply(res);
   }
   syncAuthPhone(refreshed);
+  profiles.ensureOnce(refreshed); // an account with no (or half a) profile row gets a complete one
   res.json({ session: data.session });
 });
 
@@ -87,18 +91,24 @@ app.post("/auth/refresh", L.refresh, async (req, res) => {
 app.get("/auth/session", needUser, (req, res) => res.json({ ok: true }));
 
 const MAX_NAME = 60;
-// Only the NAME is changed here. Email and password changes are not instant any more: they go through the emails Supabase sends
-// (a confirmation link for a new email address, a 6-digit code for a new password). See routes/authemail.js.
+// The NAME and the PREFERRED NAME (what the AI calls the person) are changed here: either one, or both. Email and password changes are not
+// instant any more: they go through the emails Supabase sends (a confirmation link for a new email address, a 6-digit code for a new
+// password). See routes/authemail.js.
 app.post("/auth/update", async (req, res) => {
   const token = req.headers.authorization?.split(" ")[1];
   const body = req.body || {};
   if (body.email != null || body.password != null) {
     return res.status(400).json({ error: "To change your email or password, use the confirmation emails in Settings." });
   }
-  if (body.name != null && typeof body.name !== "string") return res.status(400).json({ error: "Those details don't look right. Please check them and try again." });
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  if (!name) return res.status(400).json({ error: "Please type the name you'd like to use." });
+  const hasName = body.name != null, hasPreferred = body.preferredName != null;
+  if ((hasName && typeof body.name !== "string") || (hasPreferred && typeof body.preferredName !== "string")) return res.status(400).json({ error: "Those details don't look right. Please check them and try again." });
+  const name = hasName ? body.name.trim() : "";
+  if (hasName && !name) return res.status(400).json({ error: "Please type the name you'd like to use." });
+  if (!hasName && !hasPreferred) return res.status(400).json({ error: "Please type the name you'd like to use." });
   if (name.length > MAX_NAME) return res.status(400).json({ error: `Names can be up to ${MAX_NAME} characters.` });
+  // an empty preferred name is allowed: it clears it (the AI then uses no name)
+  if (hasPreferred && body.preferredName.trim().length > MAX_PREFERRED) return res.status(400).json({ error: `Your preferred name can be up to ${MAX_PREFERRED} characters.` });
+  const preferred = hasPreferred ? cleanPreferredName(body.preferredName) : undefined;
   const { data: userData, error: authErr } = await supabase.auth.getUser(token);
   if (authErr || !userData.user) {
     return res.status(401).json({ error: MSG.session });
@@ -106,24 +116,26 @@ app.post("/auth/update", async (req, res) => {
   const user = userData.user;
   try {
     // user_metadata is where Supabase keeps it; the helper re-reads it first so a change made at the same moment isn't lost
-    await ctx.userMeta.patch(user.id, { name });
+    await ctx.userMeta.patch(user.id, { ...(hasName ? { name } : {}), ...(hasPreferred ? { preferred_name: preferred } : {}) });
   } catch (e) {
     return fail(res, 500, "I couldn't save those changes. Please try again.", e);
   }
 
-  // keep profiles table in sync
-  await supabaseAdmin.from("profiles").upsert({ id: user.id, name, updated_at: new Date().toISOString() });
-  // keep the username on the score tables in sync too
-  await Promise.all(["trex_highscores", "pacman_highscores"].map(table =>
-    supabaseAdmin.from(table).update({ username: name }).eq("user_id", user.id)
-  ));
-  // and the identity columns on saved chats: the name and the author (each separately and ignoring errors, so a column that
-  // hasn't been added yet doesn't stop the other)
-  await Promise.all(["username", "author"].map(col =>
-    supabaseAdmin.from("chats").update({ [col]: name }).eq("user_id", user.id).then(() => {}, () => {})
-  ));
+  // keep the profiles table in sync (a complete row: name, email, phone, preferred name)
+  await profiles.ensure(user, { ...(hasName ? { name } : {}), ...(hasPreferred ? { preferred_name: preferred } : {}) }).catch(() => {});
+  if (hasName) {
+    // keep the username on the score tables in sync too
+    await Promise.all(["trex_highscores", "pacman_highscores"].map(table =>
+      supabaseAdmin.from(table).update({ username: name }).eq("user_id", user.id)
+    ));
+    // and the identity columns on saved chats: the name and the author (each separately and ignoring errors, so a column that
+    // hasn't been added yet doesn't stop the other)
+    await Promise.all(["username", "author"].map(col =>
+      supabaseAdmin.from("chats").update({ [col]: name }).eq("user_id", user.id).then(() => {}, () => {})
+    ));
+  }
 
-  res.json({ success: true });
+  res.json({ success: true, ...(hasPreferred ? { preferredName: preferred } : {}) });
 });
 
 // --- AVATARS ---
@@ -175,9 +187,7 @@ app.post("/auth/avatar",
     if (uploadErr) return fail(res, 500, MSG.generic, uploadErr);
 
     const avatar_url = supabaseAdmin.storage.from(AVATAR_BUCKET).getPublicUrl(filePath).data.publicUrl;
-    const { error: dbErr } = await supabaseAdmin
-      .from("profiles")
-      .upsert({ id: userId, avatar_url, updated_at: new Date().toISOString() });
+    const dbErr = await profiles.ensure(userData.user, { avatar_url }); // (a complete row, not just the picture)
     if (dbErr) {
       await supabaseAdmin.storage.from(AVATAR_BUCKET).remove([filePath]);
       return fail(res, 500, MSG.generic, dbErr);
@@ -239,6 +249,9 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
   const { email, password } = req.body;
   // name and phone are stored on the account (and travel inside every sign-in token), so keep them plain and short
   const name = typeof req.body.name === "string" ? req.body.name.trim().slice(0, 60) : undefined;
+  // what the AI calls the person: optional, short, one line
+  if (typeof req.body.preferredName === "string" && req.body.preferredName.trim().length > MAX_PREFERRED) return res.status(400).json({ error: `Your preferred name can be up to ${MAX_PREFERRED} characters.` });
+  const preferredName = typeof req.body.preferredName === "string" ? cleanPreferredName(req.body.preferredName) || undefined : undefined;
   const phoneText = typeof req.body.phone === "string" ? req.body.phone.trim() : "";
   // A phone number is optional, but one that is typed must be usable: Supabase only accepts international (E.164) numbers.
   const phone = phoneText ? toE164(phoneText) : undefined;
@@ -250,7 +263,7 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     const { data, error } = await supabase.auth.signUp({
       email, password,
       // the link in the confirmation email comes back to the app (which signs the person in), not to a blank page
-      options: { data: { name, phone }, emailRedirectTo: `${siteUrl()}/auth/callback` }
+      options: { data: { name, phone, preferred_name: preferredName }, emailRedirectTo: `${siteUrl()}/auth/callback` }
     });
     if (error) {
       console.log(`SIGNUP ERROR MESSAGE: ${error.message} (status ${error.status})`);
@@ -263,9 +276,10 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     // An address that already has an account comes back looking like a new user but with no identities (so nobody can use
     // sign-up to find out who has an account). Only a genuinely new account gets its phone number saved.
     const isNew = data.user && data.user.id && !(Array.isArray(data.user.identities) && data.user.identities.length === 0);
-    if (isNew && phone) {
-      await saveAuthPhone(data.user.id, phone);
-      await supabaseAdmin.from("profiles").upsert({ id: data.user.id, name: name || null, email: data.user.email || email, phone, updated_at: new Date().toISOString() }).then(() => {}, () => {});
+    if (isNew) {
+      if (phone) await saveAuthPhone(data.user.id, phone);
+      // every new account gets a complete profile row (name, email, phone, preferred name), with or without a phone number
+      await profiles.ensure({ ...data.user, email: data.user.email || email, user_metadata: { ...(data.user.user_metadata || {}), name, phone, preferred_name: preferredName } }, { name, preferred_name: preferredName, ...(phone ? { phone } : {}) }).catch(() => {});
     }
     if (!data.session) {
       return res.json({ user: data.user, session: null, needsConfirmation: true });
@@ -299,6 +313,7 @@ app.post("/auth/login", L.loginIp, L.loginEmail, async (req, res) => {
       return bannedReply(res);
     }
     syncAuthPhone(data.user);
+    profiles.ensureOnce(data.user);
     if (devices.enabled) {
       let known = false;
       try { known = await devices.isTrusted(data.user.id, req.body.deviceToken); }
