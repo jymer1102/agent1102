@@ -86,7 +86,7 @@
       "- You can paste or drag files and screenshots straight into the chat.",
       "- **Web search:** I only search the internet when you start a message with `/search`, like `/search latest Node.js version`. I'll answer with sources.",
       "- **Pictures from the web:** `/photos golden gate bridge` finds existing pictures and shows them as a gallery. Each one links to its own page, so check the credit and licence before you reuse it. (`/image` is different: it creates a brand-new picture.)",
-      "- **Memory and style:** open **Settings** (your profile at the bottom of the sidebar), then **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own Groq API key for your own usage limits.",
+      "- **Memory and style:** open **Settings** (your profile at the bottom of the sidebar), then **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own API key for your own usage limits.",
       "- **Tables:** any table I give you has Copy CSV and Download CSV buttons. Send a photo of a table and ask me to extract it.",
       "- Use `/quiz` or `/flashcards` on their own to study what we've just been talking about.",
       "- Add a number to choose the size, like `/quiz 5 the French Revolution`.",
