@@ -47,7 +47,7 @@
   <link rel="preload" as="image" href="images/cursor/text-select.cur" />
   <link rel="preload" as="image" href="images/cursor/unavailable.cur" />
   <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
-  <link rel="stylesheet" href="style.css?v=20261205a" />
+  <link rel="stylesheet" href="style.css?v=20261205b" />
 </head>
 
 <body>
@@ -60,7 +60,10 @@
     <p id="auth-subtitle">Sign in to your account</p>
     <!-- A real <form> with proper autocomplete values, so the browser / password manager offers to save and autofill the login -->
     <form id="auth-form" class="auth-form" autocomplete="on" novalidate>
-      <input type="text" id="auth-name" name="name" autocomplete="name" placeholder="Your name" style="display:none" />
+      <div class="auth-name-row" id="auth-name-row" style="display:none">
+        <input type="text" id="auth-first" name="first-name" autocomplete="given-name" maxlength="30" placeholder="First name" />
+        <input type="text" id="auth-last" name="last-name" autocomplete="family-name" maxlength="30" placeholder="Last name" />
+      </div>
       <input type="text" id="auth-preferred" name="preferred-name" autocomplete="nickname" maxlength="40" placeholder="Preferred name (what the AI calls you, optional)" style="display:none" />
       <input type="tel" id="auth-phone" name="phone" autocomplete="tel" placeholder="Phone number (optional, like +1 555 123 4567)" style="display:none" />
       <input type="text" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" id="auth-email" name="email" placeholder="Email" />
@@ -166,10 +169,17 @@
         </div>
 
         <div class="field">
-          <label for="profile-name">Username</label>
-          <div class="field-row">
-            <input type="text" id="profile-name" class="modal-input" maxlength="60" autocomplete="nickname" placeholder="Your name" />
-            <button type="button" id="save-name" class="modal-btn primary">Save</button>
+          <label for="profile-name-show">Name</label>
+          <button type="button" id="profile-name-show" class="name-display" aria-expanded="false" title="Click to edit your name"><span id="profile-name-text">&mdash;</span></button>
+          <div id="profile-name-edit" hidden>
+            <div class="field-row">
+              <input type="text" id="profile-first" class="modal-input" maxlength="30" autocomplete="given-name" placeholder="First name" aria-label="First name" />
+              <input type="text" id="profile-last" class="modal-input" maxlength="30" autocomplete="family-name" placeholder="Last name" aria-label="Last name" />
+            </div>
+            <div class="field-row name-actions">
+              <button type="button" id="save-name" class="modal-btn primary">Save</button>
+              <button type="button" id="cancel-name" class="modal-btn subtle">Cancel</button>
+            </div>
           </div>
         </div>
 
@@ -314,7 +324,7 @@
 
 <script src="js/fetchguard.js?v=20261112a"></script>
 <script src="js/session.js?v=20261203a"></script>
-<script src="js/config.js?v=20261205a"></script>
+<script src="js/config.js?v=20261205b"></script>
 <script src="js/utils.js?v=20261017a"></script>
 <script src="js/render.js?v=20261111a"></script>
 <script src="js/copy.js?v=20261029a"></script>
@@ -324,9 +334,9 @@
 <script src="js/stream.js?v=20261029a"></script>
 <script src="js/commands.js?v=20261203a"></script>
 <script src="js/codedialog.js?v=20261125a"></script>
-<script src="js/auth.js?v=20261205a"></script>
-<script src="js/profile.js?v=20261205a"></script>
-<script src="js/settings.js?v=20261205a"></script>
+<script src="js/auth.js?v=20261205b"></script>
+<script src="js/profile.js?v=20261205b"></script>
+<script src="js/settings.js?v=20261205b"></script>
 <script src="js/announcements.js?v=20261120a"></script>
 <script src="js/admin.js?v=20261120a"></script>
 <script src="js/ui.js?v=20261111a"></script>
