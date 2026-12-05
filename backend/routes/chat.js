@@ -218,7 +218,7 @@ app.post("/chat", L.chat, L.chatSignedOut, async (req, res) => {
     if (results.length) parts.push(P.searchBlock(results));
     else if (search) parts.push(P.SEARCH_EMPTY_NOTE);
     else if (domains.length || cues.needsFreshInfo(lastUserText, domains)) parts.push(P.freshnessRule(web.enabled()));
-    parts.push(prefsLib.styleBlock(style), P.memoryBlock(memories), P.personalBlock(personal), P.usageLimitsRule(!!(personal && personal.hasKey), !!user));
+    parts.push(prefsLib.styleBlock(style), P.preferredNameBlock(user && user.user_metadata && user.user_metadata.preferred_name), P.memoryBlock(memories), P.personalBlock(personal), P.usageLimitsRule(!!(personal && personal.hasKey), !!user));
     if (emo.notes.length) parts.push("EMOTION HINTS (automatic guesses, may be wrong):\n" + emo.notes.map(n => "- " + n).join("\n"));
     if (user && mc.remember) parts.push(style.memory
       ? "The user asked you to remember something. Confirm in one short sentence that you will remember it (it is being saved now)."
