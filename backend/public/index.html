@@ -47,7 +47,7 @@
   <link rel="preload" as="image" href="images/cursor/text-select.cur" />
   <link rel="preload" as="image" href="images/cursor/unavailable.cur" />
   <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
-  <link rel="stylesheet" href="style.css?v=20261126a" />
+  <link rel="stylesheet" href="style.css?v=20261205a" />
 </head>
 
 <body>
@@ -61,6 +61,7 @@
     <!-- A real <form> with proper autocomplete values, so the browser / password manager offers to save and autofill the login -->
     <form id="auth-form" class="auth-form" autocomplete="on" novalidate>
       <input type="text" id="auth-name" name="name" autocomplete="name" placeholder="Your name" style="display:none" />
+      <input type="text" id="auth-preferred" name="preferred-name" autocomplete="nickname" maxlength="40" placeholder="Preferred name (what the AI calls you, optional)" style="display:none" />
       <input type="tel" id="auth-phone" name="phone" autocomplete="tel" placeholder="Phone number (optional, like +1 555 123 4567)" style="display:none" />
       <input type="text" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" id="auth-email" name="email" placeholder="Email" />
       <div class="pw-wrap" id="auth-password-wrap">
@@ -170,6 +171,15 @@
             <input type="text" id="profile-name" class="modal-input" maxlength="60" autocomplete="nickname" placeholder="Your name" />
             <button type="button" id="save-name" class="modal-btn primary">Save</button>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="profile-preferred">Preferred name</label>
+          <div class="field-row">
+            <input type="text" id="profile-preferred" class="modal-input" maxlength="40" autocomplete="off" placeholder="What should the AI call you?" />
+            <button type="button" id="save-preferred" class="modal-btn primary">Save</button>
+          </div>
+          <p class="field-note">The AI will call you this. Leave it empty and save if you'd rather it didn't use a name.</p>
         </div>
 
         <div class="field">
@@ -304,7 +314,7 @@
 
 <script src="js/fetchguard.js?v=20261112a"></script>
 <script src="js/session.js?v=20261203a"></script>
-<script src="js/config.js?v=20261111a"></script>
+<script src="js/config.js?v=20261205a"></script>
 <script src="js/utils.js?v=20261017a"></script>
 <script src="js/render.js?v=20261111a"></script>
 <script src="js/copy.js?v=20261029a"></script>
@@ -314,9 +324,9 @@
 <script src="js/stream.js?v=20261029a"></script>
 <script src="js/commands.js?v=20261203a"></script>
 <script src="js/codedialog.js?v=20261125a"></script>
-<script src="js/auth.js?v=20261203a"></script>
-<script src="js/profile.js?v=20261109a"></script>
-<script src="js/settings.js?v=20261203a"></script>
+<script src="js/auth.js?v=20261205a"></script>
+<script src="js/profile.js?v=20261205a"></script>
+<script src="js/settings.js?v=20261205a"></script>
 <script src="js/announcements.js?v=20261120a"></script>
 <script src="js/admin.js?v=20261120a"></script>
 <script src="js/ui.js?v=20261111a"></script>
