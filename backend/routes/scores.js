@@ -2,7 +2,7 @@
 // (The code below is moved unchanged from the old single-file server.js; shared things arrive through `ctx`.)
 
 module.exports = function registerScores(ctx) {
-const { app, supabaseAdmin, auth, MSG, fail, needUser, L } = ctx;
+const { app, supabaseAdmin, auth, MSG, fail, needUser, L, profiles } = ctx;
 
 // The username stored next to each score comes from the user's profile
 async function getUsername(userId) {
@@ -54,7 +54,7 @@ app.get("/profile", needUser, async (req, res) => {
   const userId = req.user.id;
 
   const [profileRes, trexRes, pacmanRes] = await Promise.all([
-    supabaseAdmin.from("profiles").select("name, email, phone, avatar_url").eq("id", userId).maybeSingle(),
+    supabaseAdmin.from("profiles").select("*").eq("id", userId).maybeSingle(), // ("*" so it keeps working before the preferred_name column exists)
     supabaseAdmin.from("trex_highscores").select("high_score").eq("user_id", userId).maybeSingle(),
     supabaseAdmin.from("pacman_highscores").select("high_score").eq("user_id", userId).maybeSingle(),
   ]);
@@ -66,9 +66,13 @@ app.get("/profile", needUser, async (req, res) => {
   if (liveEmail && profileRes.data && profileRes.data.email !== liveEmail) {
     supabaseAdmin.from("profiles").update({ email: liveEmail, updated_at: new Date().toISOString() }).eq("id", userId).then(() => {}, () => {});
   }
+  profiles.ensureOnce(req.user); // a missing or half-empty profile row is completed in the background
+  const row = profileRes.data || {};
   res.json({
     profile: {
-      ...(profileRes.data || {}),
+      name: row.name ?? null, email: row.email ?? null, phone: row.phone ?? null, avatar_url: row.avatar_url ?? null,
+      // what the AI calls this person: the account's own copy is the one the chat uses, so it wins
+      preferred_name: (req.user.user_metadata && req.user.user_metadata.preferred_name) || row.preferred_name || "",
       ...(liveEmail ? { email: liveEmail } : {}),
       pendingEmail: req.user.new_email || null,
       trex_high_score: trexRes.data?.high_score ?? 0,
