@@ -233,32 +233,30 @@
 
         <div class="field key-section">
           <div class="key-title">
-            <label for="groq-key">Use your own Groq API key</label>
-            <span class="badge-suggested">Suggested</span>
+            <label for="ai-provider">Use your own AI API key</label>
+            <span class="badge-suggested">Groq suggested</span>
           </div>
-          <p class="field-note">With your own key, the AI uses your own usage limits instead of the shared ones, so you're much less likely to get slowed down.</p>
-          <p id="groq-status" class="key-status" role="status" aria-live="polite">Using the shared key.</p>
+          <p class="field-note">With your own key, the AI uses your own usage limits instead of the shared ones, so you're much less likely to get slowed down. Use a key from any AI service you already have: Groq, OpenAI, Claude, Gemini and more. Not sure? I suggest Groq: it's free and fast.</p>
+          <p id="ai-key-status" class="key-status" role="status" aria-live="polite">Using the shared key.</p>
+          <select id="ai-provider" class="modal-input" aria-label="AI service"></select>
+          <p id="ai-provider-note" class="field-note"></p>
+          <input type="text" id="ai-base-url" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Address, like https://api.example.com/v1" aria-label="Address of the AI service" hidden />
+          <input type="text" id="ai-model" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Model name (optional)" aria-label="Model name" />
           <div class="field-row">
             <div class="pw-wrap">
-              <input type="password" id="groq-key" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="gsk_..." />
+              <input type="password" id="ai-key" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key" />
               <button type="button" class="pw-toggle" aria-label="Show key" aria-pressed="false" title="Show key"><i class="fa-solid fa-eye"></i></button>
             </div>
-            <button type="button" id="groq-save" class="modal-btn primary">Save key</button>
+            <button type="button" id="ai-key-save" class="modal-btn primary">Save key</button>
           </div>
-          <button type="button" id="groq-remove" class="modal-btn subtle" hidden>Remove my key</button>
-          <p id="groq-msg" class="settings-msg" role="status" aria-live="polite"></p>
+          <button type="button" id="ai-key-remove" class="modal-btn subtle" hidden>Remove my key</button>
+          <p id="ai-key-msg" class="settings-msg" role="status" aria-live="polite"></p>
 
           <details class="settings-details">
             <summary><i class="fa-solid fa-circle-question"></i> How do I get a key?</summary>
             <div class="details-body">
-              <ol class="steps">
-                <li>Go to <a href="https://console.groq.com" target="_blank" rel="noopener noreferrer">console.groq.com</a> and sign up or log in. It's free.</li>
-                <li>Open the <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">API Keys page</a> and tap <strong>Create API Key</strong>.</li>
-                <li>Give it any name (like &ldquo;agent1102&rdquo;) and tap <strong>Submit</strong>.</li>
-                <li>Copy the key right away. It starts with <code>gsk_</code> and Groq only shows it once.</li>
-                <li>Paste it into the box above and tap <strong>Save key</strong>.</li>
-              </ol>
-              <p class="field-note">Your key is stored encrypted and is only used for your own requests. Remove it any time to go back to the shared key.</p>
+              <ol class="steps" id="ai-key-steps"></ol>
+              <p class="field-note">Your key is stored encrypted and is only used for your own requests. Remove it any time to go back to the shared key. Most AI services other than Groq charge for what you use, so check their prices first.</p>
             </div>
           </details>
         </div>
@@ -305,7 +303,7 @@
 </div>
 
 <script src="js/fetchguard.js?v=20261112a"></script>
-<script src="js/session.js?v=20261021a"></script>
+<script src="js/session.js?v=20261203a"></script>
 <script src="js/config.js?v=20261111a"></script>
 <script src="js/utils.js?v=20261017a"></script>
 <script src="js/render.js?v=20261111a"></script>
@@ -314,11 +312,11 @@
 <script src="js/mathviz.js?v=20261020a"></script>
 <script src="js/study.js?v=20261111a"></script>
 <script src="js/stream.js?v=20261029a"></script>
-<script src="js/commands.js?v=20261030a"></script>
+<script src="js/commands.js?v=20261203a"></script>
 <script src="js/codedialog.js?v=20261125a"></script>
-<script src="js/auth.js?v=20261124a"></script>
+<script src="js/auth.js?v=20261203a"></script>
 <script src="js/profile.js?v=20261109a"></script>
-<script src="js/settings.js?v=20261124a"></script>
+<script src="js/settings.js?v=20261203a"></script>
 <script src="js/announcements.js?v=20261120a"></script>
 <script src="js/admin.js?v=20261120a"></script>
 <script src="js/ui.js?v=20261111a"></script>
