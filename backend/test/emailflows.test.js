@@ -59,7 +59,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     fill(app, "#auth-confirm", "different"); app.$("#auth-submit").click(); await app.sleep(30);
     assert(/don't match/.test(txt(app.$("#auth-error")))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50);
-    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", phone: "" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", preferredName: "", phone: "" });
   }));
   await t("after sign-up: says a confirmation email was sent, in green, offers to resend it, and opens the 6-digit code window for that address", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
