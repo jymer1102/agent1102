@@ -5,6 +5,7 @@ const BACKEND_URL = "https://agent1102.jymer1102.com";
   const appEl = document.getElementById("app");
   const authForm = document.getElementById("auth-form");
   const authName = document.getElementById("auth-name");
+  const authPreferred = document.getElementById("auth-preferred");
   const authPhone = document.getElementById("auth-phone");
   const authEmail = document.getElementById("auth-email");
   const authPassword = document.getElementById("auth-password");
