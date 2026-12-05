@@ -587,7 +587,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     const r = await send("POST", "/auth/update", { token: TOKEN, body: { name: "  Samantha  " } });
     assert.strictEqual(r.status, 200);
     const u = adminUpdates[adminUpdates.length - 1];
-    assert.deepStrictEqual(u.user_metadata, { name: "Samantha", style: { concise: true } });
+    assert.deepStrictEqual(u.user_metadata, { name: "Samantha", first_name: "Samantha", last_name: "", style: { concise: true } }, "an older page's single name is split so first and last stay in step");
     assert(!("data" in u), "the admin API ignores a field called data");
     for (const body of [{ name: "x".repeat(61) }, { name: 42 }, { email: "not-an-email" }, { email: ["a@b.c"] }, { password: "p".repeat(200) }]) {
       assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body).slice(0, 40));
@@ -720,6 +720,25 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(callsOf("signup").length - before, 0);
     await send("POST", "/auth/signup", { body: { email: "blank@x.co", password: "longenough1", confirmPassword: "longenough1", name: "B", preferredName: "   " } });
     assert.strictEqual(lastOf("signup").body.data.preferred_name, undefined);
+  });
+  await t("first and last name: sign-up joins them into `name` and keeps both on the account and in the profile row", async () => {
+    profileWrites.length = 0;
+    const r = await send("POST", "/auth/signup", { body: { email: "fl@x.co", password: "longenough1", confirmPassword: "longenough1", firstName: "  Ada ", lastName: " Lovelace ", name: "ignored" } });
+    assert.strictEqual(r.status, 200);
+    const d = lastOf("signup").body.data;
+    assert.deepStrictEqual([d.name, d.first_name, d.last_name], ["Ada Lovelace", "Ada", "Lovelace"]);
+    const row = profileWrites.find(w => w.body.email === "fl@x.co"); assert(row && row.body.name === "Ada Lovelace");
+  });
+  await t("/auth/update with firstName + lastName saves all three on the account; both are required", async () => {
+    USER.user_metadata = { name: "Sam", style: { concise: true } }; adminUpdates.length = 0;
+    const r = await send("POST", "/auth/update", { token: TOKEN, body: { firstName: " Samantha ", lastName: " Lee " } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(adminUpdates.at(-1).user_metadata, { name: "Samantha Lee", first_name: "Samantha", last_name: "Lee", style: { concise: true } });
+    const j = await r.json(); assert.deepStrictEqual([j.name, j.firstName, j.lastName], ["Samantha Lee", "Samantha", "Lee"]);
+    for (const body of [{ firstName: "Sam" }, { firstName: "Sam", lastName: "  " }, { firstName: "", lastName: "Lee" }, { firstName: "x".repeat(31), lastName: "Lee" }, { firstName: 1, lastName: "Lee" }]) {
+      assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body));
+    }
+    USER.user_metadata = { name: "Sam" };
   });
   await t("/auth/update can change only the preferred name (and clear it); the name is left alone", async () => {
     USER.user_metadata = { name: "Sam", style: { concise: true } }; adminUpdates.length = 0;
