@@ -1747,7 +1747,8 @@
   };
 
   window.addGreeting = function addGreeting() {
-    const name = localStorage.getItem("agent1102_name");
+    // The name the person asked to be called (Settings -> Profile -> Preferred name) comes first; with none set, it is their name.
+    const name = (localStorage.getItem("agent1102_preferred") || "").trim() || localStorage.getItem("agent1102_name");
     const greeting = `Hi${name ? ` ${name}` : ""}! I'm agent1102, your personal AI assistant by jymer1102. How can I help you?`;
     window.addMsg("ai", greeting);
     if (typeof history !== "undefined" && Array.isArray(history)) {
