@@ -108,6 +108,41 @@ const SAM = { id: "u1", email: "sam@x.co", phone: "13145550123", user_metadata: 
     assert(/min-height:\s*0/.test(rule(".settings-body")) && /overflow-y:\s*auto/.test(rule(".settings-body")));
   });
 
+  console.log("\nfloating labels (js/floatlabels.js)");
+  const floatPage = async html => {
+    const dom = new JSDOM(`<!doctype html><body>${html}</body>`, { runScripts: "outside-only" });
+    dom.window.eval(fs.readFileSync(path.join(__dirname, "..", "public", "js", "floatlabels.js"), "utf8"));
+    await new Promise(r => setTimeout(r, 20));
+    return dom.window;
+  };
+  await t("each text box in the sign-in box and the windows gets a label that repeats its hint; the chat box and text areas are left alone", async () => {
+    const w = await floatPage(`<div class="auth-box"><input id="a" type="text" placeholder="First name"><div class="pw-wrap"><input id="pw" type="password" placeholder="Password"><button>eye</button></div><label><input type="checkbox" id="cb" placeholder="x"></label></div>
+      <div class="modal-box"><input id="m" class="modal-input" placeholder="Model name"><input id="n" type="number" placeholder="3"><input id="skip" data-no-float placeholder="Skip"><textarea id="t" placeholder="For example: a long hint"></textarea></div><textarea id="chat" placeholder="Type a message..."></textarea>`);
+    const d = w.document, labelOf = id => d.getElementById(id).nextElementSibling;
+    assert.strictEqual(labelOf("a").className, "float-label"); assert.strictEqual(labelOf("a").textContent, "First name");
+    assert.strictEqual(d.getElementById("a").parentElement.className, "float-field");
+    assert.strictEqual(labelOf("pw").textContent, "Password"); assert.strictEqual(d.querySelector(".pw-wrap").lastElementChild.tagName, "BUTTON", "the eye button stays beside the box");
+    assert.strictEqual(labelOf("m").textContent, "Model name");
+    for (const id of ["cb", "n", "skip", "t", "chat"]) assert(!d.getElementById(id).parentElement.classList.contains("float-field"), id + " is not wrapped");
+    assert.strictEqual(d.querySelectorAll(".float-field").length, 3);
+  });
+  await t("the label follows the box: a new placeholder, hiding it with display:none, and boxes added later", async () => {
+    const w = await floatPage(`<div class="auth-box"><input id="a" placeholder="Password" style="display:none"></div>`);
+    const d = w.document, a = d.getElementById("a"), box = a.parentElement;
+    assert(box.hidden, "a box the page hides is hidden with its label");
+    a.style.display = "block"; await new Promise(r => setTimeout(r, 20)); assert(!box.hidden);
+    a.placeholder = "New password"; await new Promise(r => setTimeout(r, 20)); assert.strictEqual(a.nextElementSibling.textContent, "New password");
+    const late = d.createElement("input"); late.id = "late"; late.placeholder = "Search"; d.querySelector(".auth-box").append(late);
+    await new Promise(r => setTimeout(r, 20)); assert.strictEqual(late.nextElementSibling.textContent, "Search");
+    assert.strictEqual(d.querySelectorAll(".float-field").length, 2, "nothing is wrapped twice");
+  });
+  await t("the styles: the hint is hidden inside the box, and the label moves up when the box is focused or has text", () => {
+    const css = pub("style.css");
+    assert(/\.float-field > input::placeholder\s*\{\s*color:\s*transparent/.test(css));
+    assert(/input:focus ~ \.float-label,\s*\.float-field > input:not\(:placeholder-shown\) ~ \.float-label\s*\{[^}]*font-size:\s*0\.72rem/.test(css));
+    assert(/js\/floatlabels\.js/.test(pub("index.html")));
+  });
+
   console.log("\ngame scores (js/gamescore.js)");
   // runs the real file in jsdom with a scripted server; `answers` is a list of statuses for /pacman-score, one per request
   async function game({ token, refresh = "rt-1", answers = [200], newToken = null, signedIn = true } = {}) {
