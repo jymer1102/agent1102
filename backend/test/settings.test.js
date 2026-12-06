@@ -172,6 +172,17 @@ const openSettings = async (app, page) => {
     assert(app.$("#profile-name-edit").hidden && !app.$("#profile-name-show").hidden);
     assert(/saved/i.test(txt(app.$("#profile-msg"))) && app.$("#profile-msg").classList.contains("ok"));
   }));
+  await t("the greeting says the preferred name when there is one, and the person's name when there is not", () => withApp({}, async app => {
+    const greet = () => { app.$("#chat").innerHTML = ""; app.w.addGreeting(); return txt(app.$("#chat")); };
+    app.w.localStorage.setItem("agent1102_name", "Samantha Lee"); app.w.localStorage.removeItem("agent1102_preferred");
+    assert(/^Hi Samantha Lee! I'm agent1102/.test(greet()), "no preferred name: their name");
+    app.w.localStorage.setItem("agent1102_preferred", "Sammy");
+    assert(/^Hi Sammy! I'm agent1102/.test(greet()), "preferred name wins");
+    app.w.localStorage.setItem("agent1102_preferred", "   ");
+    assert(/^Hi Samantha Lee! /.test(greet()), "a blank preferred name counts as none");
+    app.w.localStorage.removeItem("agent1102_name"); app.w.localStorage.removeItem("agent1102_preferred");
+    assert(/^Hi! I'm agent1102/.test(greet()), "neither: just Hi");
+  }));
   await t("email and password changes never use the old instant route: they go through the confirmation emails", () => withApp({ routes: {
     "/auth/update": () => ok({ success: true }),
     "/auth/email/change": b => ok({ pendingEmail: b.email, currentEmail: "a@b.c" }),
