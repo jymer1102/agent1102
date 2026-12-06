@@ -1138,7 +1138,8 @@ header .header-title {
 
 /* Sign-up: first and last name side by side */
 .auth-name-row { display:flex; gap:0.5rem; }
-.auth-name-row input { flex:1 1 0; min-width:0; width:auto; }
+.auth-name-row > input { flex:1 1 0; min-width:0; width:auto; }
+.auth-name-row > .float-field { flex:1 1 0; width:auto; }
 
 /* Settings -> Profile -> Name: plain text until it is clicked, then the first/last boxes appear */
 .name-display {
@@ -1150,3 +1151,25 @@ header .header-title {
 #profile-name-edit[hidden], .name-display[hidden] { display:none; }
 .name-actions .modal-btn { flex:0 0 auto; }
 @media (max-width:600px) { .name-actions > .modal-btn { flex:1 1 100%; } }
+
+/* Floating labels (js/floatlabels.js wraps each text box in .float-field and adds the .float-label).
+   The hint ("First name") sits inside the empty box; when the box is clicked, or has text in it, the hint moves up
+   and shrinks to become a label above the text. */
+.float-field { position:relative; display:block; width:100%; min-width:0; }
+.float-field[hidden] { display:none !important; }
+.field-row > .float-field { flex:1 1 200px; width:auto; }
+.pw-wrap > .float-field { flex:1 1 auto; }
+.float-field > input { padding-top:1.35rem; padding-bottom:0.4rem; } /* room for the label above the text */
+.float-field > input::placeholder { color:transparent; }             /* the label is the hint now */
+.float-label {
+  position:absolute; left:calc(0.75rem + 1px); right:0.75rem; top:50%; transform:translateY(-50%);
+  font-size:1rem; line-height:1.2; color:var(--text-muted);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none;
+  transition:top 0.16s var(--ease), font-size 0.16s var(--ease), color 0.16s var(--ease), transform 0.16s var(--ease);
+}
+.pw-wrap .float-label { right:2.9rem; } /* keep clear of the show/hide eye */
+.float-field > input:focus ~ .float-label,
+.float-field > input:not(:placeholder-shown) ~ .float-label { top:0.42rem; transform:none; font-size:0.72rem; }
+.float-field > input:-webkit-autofill ~ .float-label { top:0.42rem; transform:none; font-size:0.72rem; }
+.float-field > input:focus ~ .float-label { color:var(--accent-bright); }
+@media (prefers-reduced-motion: reduce) { .float-label { transition:none; } }
