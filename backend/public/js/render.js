@@ -416,9 +416,7 @@
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
 
-  // Light theme, except while the background picture is on: charts then sit on the dark picture,
-  // so they use the dark-theme colours (the same rule style.css applies to the reply text).
-  const chartLight = () => document.body.classList.contains("light") && !document.body.classList.contains("bg-on");
+  const chartLight = () => document.body.classList.contains("light");
 
   function themeColors() {
     const light = chartLight();
