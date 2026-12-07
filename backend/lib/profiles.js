@@ -6,12 +6,12 @@
 // (name, email, phone, preferred name, picture) built from the signed-in account, and never replaces something already saved
 // with an empty value.
 //
-// Columns added later (preferred_name, trex_high_score, pacman_high_score) come from supabase/schema.sql. If it has not been
+// Columns added later (preferred_name, trex_high_score, pacman_high_score, chat_background_url) come from supabase/schema.sql. If it has not been
 // run yet, a write that mentions them is repeated without them, so nothing breaks in the meantime.
 "use strict";
 const { toE164, withPlus } = require("./phone");
 
-const LATER_COLUMNS = ["preferred_name", "trex_high_score", "pacman_high_score"];
+const LATER_COLUMNS = ["preferred_name", "trex_high_score", "pacman_high_score", "chat_background_url"];
 
 // Postgres says 42703 and PostgREST says PGRST204 when a column isn't there.
 const isMissingColumn = e => !!e && (e.code === "42703" || e.code === "PGRST204" || /column .* does not exist|could not find the .* column/i.test(String(e.message || "")));
