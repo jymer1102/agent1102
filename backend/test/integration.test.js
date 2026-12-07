@@ -93,8 +93,11 @@ const chatPatches = [];
 const phoneWrites = []; // phone numbers written to auth.users by the admin API
 const deviceRows = []; let deviceTableMissing = false, otpMode = "ok", signupAutoConfirm = false; // trusted_devices (supabase/devices.sql); /auth/v1/otp answers; whether sign-up signs the new account in at once
 let unconfirmedLogin = false, recoverMode = "ok", reauthCode = "123456", passwordNeedsCode = true, emailChangeAppliesAtOnce = false;
+const bgRows = {}, bgFiles = {}, bgWrites = [], bgPatches = [], bucketCalls = []; // chat backgrounds: the table, the files in the bucket (path -> { type, bytes }), what was written
+let bgTableMissing = false, bgDbError = false;
 const sbServer = http.createServer((req, res) => {
-  let raw = ""; req.on("data", d => raw += d); req.on("end", () => {
+  let raw = ""; const chunks = []; req.on("data", d => { raw += d; chunks.push(d); }); req.on("end", () => {
+    const bytes = Buffer.concat(chunks);
     const url = new URL(req.url, "http://x");
     const json = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     const bearer = (req.headers.authorization || "").split(" ")[1];
@@ -178,7 +181,25 @@ const sbServer = http.createServer((req, res) => {
     if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "GET") return json(200, USER); // getUserById: the server reads the current metadata before changing it
     if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "PUT") { const b = JSON.parse(raw); if (b.phone) { if (b.phone === takenPhone) return json(422, { code: 422, error_code: "phone_exists", msg: "Phone number already registered by another user" }); phoneWrites.push({ id: url.pathname.split("/").pop(), phone: b.phone }); return json(200, { ...USER, phone: b.phone.replace(/\D/g, "") }); } adminUpdates.push(b); USER.user_metadata = b.user_metadata || USER.user_metadata; return json(200, USER); }
     if (url.pathname === "/auth/v1/admin/users") return json(200, { users: [] });
-    if (url.pathname === "/storage/v1/bucket") return json(200, {});
+    if (url.pathname === "/storage/v1/bucket") { try { bucketCalls.push(JSON.parse(raw)); } catch (_) {} return json(200, {}); }
+    if (url.pathname.startsWith("/storage/v1/object/chat-backgrounds/") && req.method === "POST") { // an upload
+      const key = decodeURIComponent(url.pathname.slice("/storage/v1/object/chat-backgrounds/".length));
+      bgFiles[key] = { type: req.headers["content-type"], bytes }; return json(200, { Key: "chat-backgrounds/" + key });
+    }
+    if (url.pathname === "/storage/v1/object/list/chat-backgrounds" && req.method === "POST") { // what is in a person's folder
+      const prefix = JSON.parse(raw).prefix + "/"; return json(200, Object.keys(bgFiles).filter(k => k.startsWith(prefix)).map(k => ({ name: k.slice(prefix.length) })));
+    }
+    if (url.pathname === "/storage/v1/object/chat-backgrounds" && req.method === "DELETE") { // remove files
+      const gone = JSON.parse(raw).prefixes; gone.forEach(k => delete bgFiles[k]); return json(200, gone.map(name => ({ name })));
+    }
+    if (url.pathname === "/rest/v1/chat_backgrounds") {
+      if (bgTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.chat_backgrounds' in the schema cache" });
+      const uid = (url.searchParams.get("user_id") || "").replace("eq.", "");
+      if (req.method === "GET") return json(200, bgRows[uid] ? [bgRows[uid]] : []);
+      if (bgDbError) return json(500, { code: "XX000", message: "boom" });
+      if (req.method === "POST") { const b = JSON.parse(raw); bgWrites.push({ body: b, prefer: req.headers.prefer || "", query: url.search }); bgRows[b.user_id] = { ...(bgRows[b.user_id] || {}), ...b }; res.writeHead(201); return res.end(); }
+      if (req.method === "PATCH") { bgPatches.push({ query: url.search, body: JSON.parse(raw) }); res.writeHead(204); return res.end(); }
+    }
     if (url.pathname === "/rest/v1/chats") {
       const match = row => [...url.searchParams].every(([k, v]) => !/^(eq|neq)\./.test(v) || (v.startsWith("eq.") ? String(row[k]) === v.slice(3) : String(row[k]) !== v.slice(4)));
       if (req.method === "PATCH") { chatPatches.push({ query: url.search, body: JSON.parse(raw) }); res.writeHead(204); return res.end(); } // the rename sync
@@ -1485,11 +1506,132 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     tokenMode = "invalid";
   }
 
+  // ---------- chat backgrounds (routes/chatbackground.js) ----------
+  const FIXTURES = path.join(__dirname, "fixtures");
+  const fs = require("fs");
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]);
+  const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 2)]);
+  const GIF = Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(40, 3)]);
+  const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([40, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.alloc(40, 4)]);
+  const BMP = (() => { const b = Buffer.alloc(60); b.write("BM"); b.writeUInt32LE(40, 14); return b; })();
+  const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypavif"), Buffer.alloc(4), Buffer.from("avifmif1"), Buffer.alloc(20)]);
+  const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#4faafe"/></svg>');
+  const postBg = (bytes, { type = "image/png", token = TOKEN } = {}) => fetch(BASE + "/chat-background", { method: "POST", headers: { "Content-Type": type, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: bytes });
+  const filesOf = () => Object.keys(bgFiles).filter(k => k.startsWith(USER.id + "/"));
+  const clearBg = () => { Object.keys(bgFiles).forEach(k => delete bgFiles[k]); Object.keys(bgRows).forEach(k => delete bgRows[k]); bgWrites.length = 0; bgPatches.length = 0; profileWrites.length = 0; };
+
+  await t("the chat-backgrounds bucket is made at start-up: public, size-limited, and only for pictures", async () => {
+    const b = bucketCalls.find(c => c.id === "chat-backgrounds" || c.name === "chat-backgrounds");
+    assert(b, "bucket requested: " + JSON.stringify(bucketCalls)); assert.strictEqual(b.public, true);
+    assert.strictEqual(b.file_size_limit, 15 * 1024 * 1024);
+    assert.deepStrictEqual([...b.allowed_mime_types].sort(), ["image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/webp"]);
+  });
+  await t("a picture is saved in the bucket and a chat_backgrounds row says whose it is (user id, username, link); the link also goes on the profile", async () => {
+    clearBg();
+    const r = await postBg(PNG); const j = await r.json();
+    assert.strictEqual(r.status, 200, JSON.stringify(j));
+    const [key] = filesOf(); assert(/^[0-9a-f-]{36}\/background-\d+\.png$/.test(key), key);
+    assert.strictEqual(bgFiles[key].type, "image/png"); assert(bgFiles[key].bytes.equals(PNG), "stored exactly as sent");
+    const link = `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-backgrounds/${key}`;
+    assert.strictEqual(j.background.image_url, link); assert.strictEqual(j.background.content_type, "image/png");
+    assert.strictEqual(bgWrites.length, 1); const row = bgWrites[0].body;
+    assert.deepStrictEqual([row.user_id, row.username, row.image_url, row.content_type], [USER.id, "Sam", link, "image/png"]);
+    assert(/merge-duplicates/.test(bgWrites[0].prefer) && /on_conflict=user_id/.test(bgWrites[0].query), "one row per person: saving again replaces it");
+    const onProfile = profileWrites.find(w => w.body.chat_background_url);
+    assert(onProfile && onProfile.body.chat_background_url === link && onProfile.body.id === USER.id, "the link is on the profiles row too: " + JSON.stringify(profileWrites));
+  });
+  await t("GET /chat-background gives the saved background back (and needs a sign-in)", async () => {
+    assert.strictEqual((await send("GET", "/chat-background")).status, 401);
+    const j = await (await send("GET", "/chat-background", { token: TOKEN })).json();
+    assert.strictEqual(j.background.image_url, bgRows[USER.id].image_url); assert.strictEqual(j.background.content_type, "image/png");
+    delete bgRows[USER.id];
+    assert.deepStrictEqual(await (await send("GET", "/chat-background", { token: TOKEN })).json(), { background: null });
+  });
+  await t("JPG, GIF (animated too), WEBP, SVG, AVIF and BMP are all kept as they are; choosing another replaces the old file", async () => {
+    for (const [bytes, type, ext] of [[JPG, "image/jpeg", "jpg"], [GIF, "image/gif", "gif"], [WEBP, "image/webp", "webp"], [SVG, "image/svg+xml", "svg"], [AVIF, "image/avif", "avif"], [BMP, "image/bmp", "bmp"]]) {
+      const r = await postBg(bytes, { type }); assert.strictEqual(r.status, 200, ext + ": " + JSON.stringify(await r.clone().json()));
+      await sleep(30); // the cleanup of the previous file runs just after the answer
+      const keys = filesOf(); assert.strictEqual(keys.length, 1, ext + " replaced the last one: " + keys); assert(keys[0].endsWith("." + ext), keys[0]);
+      assert.strictEqual(bgFiles[keys[0]].type, type); assert(bgFiles[keys[0]].bytes.equals(bytes), ext + " stored untouched");
+      assert.strictEqual(bgRows[USER.id].content_type, type);
+    }
+    assert.strictEqual(Object.keys(bgRows).length, 1, "still one row for this person");
+  });
+  await t("the server goes by what a file really is, not by what the browser says: a PNG sent as image/jpeg is still a PNG", async () => {
+    clearBg(); const r = await postBg(PNG, { type: "image/jpeg" }); assert.strictEqual(r.status, 200);
+    assert(filesOf()[0].endsWith(".png") && bgFiles[filesOf()[0]].type === "image/png");
+  });
+  await t("a HEIC photo (iPhone) is turned into a JPEG, so every browser can show it; a broken one is refused with a plain message", async () => {
+    clearBg();
+    const heic = fs.readFileSync(path.join(FIXTURES, "sample.heic"));
+    for (const type of ["image/heic", "image/heif"]) {
+      clearBg(); const r = await postBg(heic, { type }); const j = await r.json();
+      assert.strictEqual(r.status, 200, type + " " + JSON.stringify(j)); assert.strictEqual(j.background.content_type, "image/jpeg");
+      const [key] = filesOf(); assert(key.endsWith(".jpg"), key); assert.strictEqual(bgFiles[key].type, "image/jpeg");
+      assert.deepStrictEqual([...bgFiles[key].bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], "real JPEG bytes");
+    }
+    clearBg();
+    const broken = Buffer.concat([heic.subarray(0, 40), Buffer.alloc(60, 9)]);
+    const r = await postBg(broken, { type: "image/heic" }); const j = await r.json();
+    assert.strictEqual(r.status, 422); assert(/couldn't read that HEIC/.test(j.error) && !/heif|libheif|decode/i.test(j.error.replace("HEIC", "")), j.error);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("things that aren't pictures are refused and nothing is stored: text, an empty file, the wrong kind of request", async () => {
+    clearBg();
+    for (const [bytes, type] of [[Buffer.from("hello, this is not a picture"), "image/png"], [Buffer.from("<html><body>hi</body></html>"), "image/png"], [Buffer.alloc(0), "image/png"], [Buffer.from("MZ\x90\x00 an exe"), "image/gif"]]) {
+      const r = await postBg(bytes, { type }); assert.strictEqual(r.status, 400, type + " " + bytes.length); assert(/picture|can't use that file/i.test((await r.json()).error));
+    }
+    const asJson = await fetch(BASE + "/chat-background", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ image: "x" }) });
+    assert.strictEqual(asJson.status, 400);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("an SVG that can run code is refused (scripts, event handlers, script links, embedded pages); a plain one with a style is fine", async () => {
+    clearBg();
+    const bad = [
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><iframe src="https://evil.example"/></foreignObject></svg>',
+      '<!DOCTYPE svg [<!ENTITY x "boom">]><svg xmlns="http://www.w3.org/2000/svg"><text>&x;</text></svg>',
+    ];
+    for (const svg of bad) { const r = await postBg(Buffer.from(svg), { type: "image/svg+xml" }); assert.strictEqual(r.status, 400, svg.slice(0, 50)); assert(/SVG can't be used/.test((await r.json()).error)); }
+    assert.strictEqual(filesOf().length, 0);
+    const fine = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><style>rect{fill:#4faafe}</style><rect width="4" height="4"/></svg>';
+    assert.strictEqual((await postBg(Buffer.from(fine), { type: "image/svg+xml" })).status, 200);
+  });
+  await t("it needs a sign-in (checked before the picture is read), and a picture over 15 MB is refused with a clear message", async () => {
+    clearBg();
+    assert.strictEqual((await postBg(PNG, { token: null })).status, 401);
+    assert.strictEqual((await postBg(PNG, { token: FORGED })).status, 401, "a forged sign-in is not believed");
+    const r = await postBg(Buffer.concat([PNG, Buffer.alloc(16 * 1024 * 1024)])); const j = await r.json();
+    assert.strictEqual(r.status, 413); assert(/too big.*15 MB/.test(j.error), j.error);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("if the row can't be saved the picture isn't left behind: a failure says try again, a missing table says what the site owner must run", async () => {
+    clearBg(); bgDbError = true;
+    let r = await postBg(PNG); assert.strictEqual(r.status, 500); assert(!/boom|XX000/.test((await r.json()).error), "no internal wording");
+    assert.strictEqual(filesOf().length, 0, "the uploaded file was removed again");
+    bgDbError = false; bgTableMissing = true;
+    r = await postBg(PNG); const j = await r.json(); assert.strictEqual(r.status, 503); assert(/supabase\/schema\.sql/.test(j.error), j.error);
+    assert.strictEqual(filesOf().length, 0);
+    assert.deepStrictEqual(await (await send("GET", "/chat-background", { token: TOKEN })).json(), { background: null }, "opening the page still works");
+    bgTableMissing = false;
+  });
+  await t("changing your name keeps the username on the chat background in step", async () => {
+    clearBg(); USER.user_metadata = { name: "Sam" };
+    assert.strictEqual((await postBg(PNG)).status, 200);
+    assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body: { name: "Samantha" } })).status, 200);
+    const patch = bgPatches.find(p => p.body.username === "Samantha");
+    assert(patch && new RegExp("user_id=eq\\." + USER.id).test(patch.query), JSON.stringify(bgPatches));
+    USER.user_metadata = { name: "Sam" };
+  });
+
   await t("deleting an account removes it in one step, and its sign-in stops working at once", async () => {
     assert.strictEqual((await send("GET", "/prefs", { token: TOKEN })).status, 200, "signed in, and now cached");
     const r = await send("DELETE", "/auth/delete", { token: TOKEN });
     assert.strictEqual(r.status, 200);
     assert.strictEqual(userDeletes, 1, "one deleteUser call (the tables cascade), not a pile of manual deletes first");
+    assert.strictEqual(filesOf().length, 0, "the chat background's file is removed from Storage too (the cascade doesn't reach it)");
     assert.strictEqual((await send("GET", "/prefs", { token: TOKEN })).status, 401, "a remembered sign-in must not outlive the account");
     deletedUser = false;
   });
