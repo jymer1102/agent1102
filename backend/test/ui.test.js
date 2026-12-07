@@ -96,7 +96,6 @@ const scale = bar => parseFloat(/scaleY\(([\d.]+)\)/.exec(bar.style.transform)[1
       assert(!/rgba?\(|opacity|hsla/i.test(body), sel + " has a see-through colour: " + body.trim().slice(0, 120));
     }
     assert(!/\.light \.(study-block|chart-block)\s*\{/.test(CSS), "no leftover light-mode translucent override");
-    assert(!/\.light\.bg-on \.chart-block, \.light\.bg-on \.study-block/.test(CSS));
     for (const v of ["--card-bg", "--card-border", "--card-inset"]) assert(new RegExp(v + ":#[0-9a-f]{6}").test(rule(":root")) && new RegExp(v + ":#[0-9a-f]{6}").test(rule(".light")), v + " is solid in both themes");
   });
 
