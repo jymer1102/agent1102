@@ -192,6 +192,13 @@ const sbServer = http.createServer((req, res) => {
     if (url.pathname === "/storage/v1/object/chat-backgrounds" && req.method === "DELETE") { // remove files
       const gone = JSON.parse(raw).prefixes; gone.forEach(k => delete bgFiles[k]); return json(200, gone.map(name => ({ name })));
     }
+    if (url.pathname.startsWith("/storage/v1/object/public/chat-uploads/") && req.method === "GET") { // pictures the download button asks for
+      const name = url.pathname.split("/").pop();
+      if (name === "pic.png") { res.writeHead(200, { "Content-Type": "application/octet-stream" }); return res.end(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 7)])); }
+      if (name === "notes.txt") { res.writeHead(200, { "Content-Type": "image/png" }); return res.end("not a picture"); }
+      if (name === "hop.png") { res.writeHead(302, { Location: "https://evil.example/x.png" }); return res.end(); }
+      res.writeHead(404); return res.end();
+    }
     if (url.pathname === "/rest/v1/chat_backgrounds") {
       if (bgTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.chat_backgrounds' in the schema cache" });
       const uid = (url.searchParams.get("user_id") || "").replace("eq.", "");
@@ -1505,6 +1512,23 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     });
     tokenMode = "invalid";
   }
+
+  // ---------- downloading a picture (GET /download-image) ----------
+  await t("Download hands back a picture from this chat's storage as a file, so the browser never has to go to the storage link", async () => {
+    const own = `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-uploads`;
+    const get = (u, token = TOKEN) => fetch(BASE + "/download-image?url=" + encodeURIComponent(u), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    assert.strictEqual((await get(`${own}/pic.png`, null)).status, 401, "needs a sign-in");
+    const ok = await get(`${own}/pic.png`);
+    assert.strictEqual(ok.status, 200); assert.strictEqual(ok.headers.get("content-type"), "image/png", "type comes from the bytes, not the storage's say-so");
+    assert(/^attachment; filename="agent1102-image\.png"$/.test(ok.headers.get("content-disposition")), ok.headers.get("content-disposition"));
+    assert.deepStrictEqual([...Buffer.from(await ok.arrayBuffer()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    for (const bad of ["", "not a url", "https://evil.example/x.png", "http://image.pollinations.ai/p/x", `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/avatars/pic.png`, `http://u:p@127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-uploads/pic.png`, `http://127.0.0.1:1/storage/v1/object/public/chat-uploads/pic.png`]) {
+      const r = await get(bad); assert.strictEqual(r.status, 400, JSON.stringify(bad)); assert(/image|download/i.test((await r.json()).error));
+    }
+    assert.strictEqual((await get(`${own}/hop.png`)).status, 400, "a redirect to anywhere else is refused too");
+    assert.strictEqual((await get(`${own}/notes.txt`)).status, 415, "only real pictures");
+    assert.strictEqual((await get(`${own}/missing.png`)).status, 502);
+  });
 
   // ---------- chat backgrounds (routes/chatbackground.js) ----------
   const FIXTURES = path.join(__dirname, "fixtures");
