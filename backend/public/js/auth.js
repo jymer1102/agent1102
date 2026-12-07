@@ -304,6 +304,7 @@
     if (!userToken) return; // the refresh was rejected and showAuth() already ran
     loadProfile(); // fetches the saved profile picture; not awaited so the chat isn't held up
     if (typeof loadEasterEggs === "function") loadEasterEggs(); // unlocked easter eggs follow the account; also not awaited
+    if (window.agent1102ChatBackground) agent1102ChatBackground.load(); // so does the chat background; also not awaited
     if (window.agent1102Admin) agent1102Admin.refresh();               // shows the admin button if (and only if) this account is an admin
     if (window.agent1102Announcements) agent1102Announcements.start(); // notifications from the site owner
     if (history.length === 0) addGreeting();
@@ -331,6 +332,7 @@
     agent1102Settings.forgetLoaded(); // and don't keep the last person's AI settings around for the next one
     // easter egg progress belongs to the account, so the next person on this browser starts clean
     if (typeof resetEasterEggs === "function") resetEasterEggs();
+    if (window.agent1102ChatBackground) agent1102ChatBackground.reset(); // the chat background belongs to the account too
   }
 
   // Where the links in the emails (and a failed Discord/GitHub sign-in) send people back to the page. oauth-callback.js sets these.
