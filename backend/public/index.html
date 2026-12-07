@@ -47,12 +47,12 @@
   <link rel="preload" as="image" href="images/cursor/text-select.cur" />
   <link rel="preload" as="image" href="images/cursor/unavailable.cur" />
   <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
-  <link rel="stylesheet" href="style.css?v=20261205c" />
+  <link rel="stylesheet" href="style.css?v=20261206a" />
 </head>
 
 <body>
 
-<div id="bg-layer" aria-hidden="true"></div>
+<div id="chat-bg-layer" aria-hidden="true"></div>
 
 <div id="auth-screen">
   <div class="auth-box">
@@ -125,6 +125,8 @@
     <span class="header-title" id="header-title">agent1102</span>
     <div class="header-btns" id="header-btns"></div>
   </header>
+  <!-- The image button in the header opens this. No "capture" attribute, so the phone or computer shows its own picker (take a photo, photo library, files). js/chatbackground.js -->
+  <input type="file" id="chat-bg-input" accept="image/*,.heic,.heif,.svg,.avif" style="display:none" />
   <div id="chat"></div>
   <div id="input-area">
     <div id="preview-area">
@@ -326,7 +328,7 @@
 <script src="js/session.js?v=20261203a"></script>
 <script src="js/config.js?v=20261205b"></script>
 <script src="js/utils.js?v=20261017a"></script>
-<script src="js/render.js?v=20261206a"></script>
+<script src="js/render.js?v=20261206b"></script>
 <script src="js/copy.js?v=20261029a"></script>
 <script src="js/zip.js?v=20261030a"></script>
 <script src="js/mathviz.js?v=20261020a"></script>
@@ -334,19 +336,20 @@
 <script src="js/stream.js?v=20261029a"></script>
 <script src="js/commands.js?v=20261203a"></script>
 <script src="js/codedialog.js?v=20261125a"></script>
-<script src="js/auth.js?v=20261205b"></script>
+<script src="js/auth.js?v=20261206a"></script>
 <script src="js/profile.js?v=20261205b"></script>
 <script src="js/settings.js?v=20261205b"></script>
 <script src="js/announcements.js?v=20261120a"></script>
 <script src="js/admin.js?v=20261120a"></script>
-<script src="js/ui.js?v=20261111a"></script>
+<script src="js/ui.js?v=20261206a"></script>
 <script src="js/sendstate.js?v=20261020a"></script>
 <script src="js/cursorstate.js?v=20261125a"></script>
 <script src="js/resizegrip.js?v=20261125c"></script>
 <script src="js/voice-viz.js?v=20261111a"></script>
 <script src="js/chat.js?v=20261111a"></script>
 <script src="js/tables.js?v=20261029a"></script>
-<script src="js/easter-eggs.js?v=20261120a"></script>
+<script src="js/chatbackground.js?v=20261206a"></script>
+<script src="js/easter-eggs.js?v=20261206a"></script>
 <script src="js/glow.js?v=20261124a"></script>
 <script src="js/reicon.js?v=20261108a"></script>
 <script src="js/floatlabels.js?v=20261205a"></script>
