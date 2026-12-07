@@ -214,6 +214,7 @@ const L = {
   chat: createLimiter({ windowMs: MIN, max: 30, key: signedInKey, message: slowDown("You're sending messages very quickly.") }),
   chatSignedOut: createLimiter({ windowMs: 10 * MIN, max: 10, key: signedOutKey, message: slowDown("Please sign in to keep chatting.") }),
   study: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've made a lot of study requests.") }),
+  imageDownload: createLimiter({ windowMs: 10 * MIN, max: 60, key: personKey, message: slowDown("You've downloaded a lot of images.") }),
   images: createLimiter({ windowMs: 10 * MIN, max: 10, key: personKey, message: slowDown("You've made a lot of image requests.") }),
   webImages: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've searched for a lot of pictures.") }),
   title: createLimiter({ windowMs: MIN, max: 30, key: personKey, message: slowDown("Too many requests.") }),
