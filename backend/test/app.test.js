@@ -1,5 +1,5 @@
-// Drives the REAL page (index.html + every script, see test/app-harness.js) in jsdom: easter-egg toasts, the background
-// flag, /photos, the .zip download, and the theme colours in style.css.   run:  node test/app.test.js
+// Drives the REAL page (index.html + every script, see test/app-harness.js) in jsdom: easter-egg toasts, the chat
+// background button, /photos, the .zip download, and the theme colours in style.css.   run:  node test/app.test.js
 "use strict";
 const fs = require("fs"), path = require("path"), assert = require("assert"), { spawnSync } = require("child_process");
 const { bootApp } = require("./app-harness");
@@ -62,7 +62,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
 
 (async () => {
   /* ------------------------------------------------------------ */
-  console.log("easter eggs: toasts and the background flag");
+  console.log("easter eggs: toasts");
   for (const [word, expected] of [["dinosaur", "Dino game unlocked! Click the T-Rex button anytime to play!"], ["t-rex", "Dino game unlocked! Click the T-Rex button anytime to play!"], ["pacman", "Pac-Man game unlocked! Click the Pac-Man button anytime to play!"], ["pac-man", "Pac-Man game unlocked! Click the Pac-Man button anytime to play!"]]) {
     await t(`typing "${word}" shows the plain-text toast (no emoji, no icon)`, () => withApp({}, async app => {
       await app.send(word);
@@ -71,17 +71,90 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
       assert(!/[<>]/.test(toasts[0]) && !/\p{Extended_Pictographic}/u.test(toasts[0]), "no markup, no emoji");
     }));
   }
-  await t("the background flag follows the background button, on <html> and <body>", () => withApp({}, async app => {
-    const flagged = () => [app.w.document.documentElement, app.w.document.body].map(e => e.classList.contains("bg-on"));
-    assert.deepStrictEqual(flagged(), [false, false]);
-    const btn = [...app.w.document.querySelectorAll("#header-btns button")].find(b => b.title === "Toggle background");
-    btn.click(); await app.sleep(20);
-    assert.deepStrictEqual(flagged(), [true, true]); assert.strictEqual(app.$("#bg-layer").style.display, "block");
-    btn.click(); await app.sleep(20);
-    assert.deepStrictEqual(flagged(), [false, false]); assert.strictEqual(app.$("#bg-layer").style.display, "none");
+
+  /* ------------------------------------------------------------ */
+  console.log("chat background: the always-there image button");
+  const BG_URL = "https://img.test/chat-backgrounds/u/background-1.png";
+  const bgRoutes = (over = {}) => ({ "/chat-background": (b, opts) => opts && opts.method === "POST" ? { status: 200, json: { success: true, background: { image_url: BG_URL, content_type: "image/png" } } } : { status: 200, json: { background: null } }, ...over });
+  const chooseFile = async (app, file) => { const input = app.$("#chat-bg-input"); Object.defineProperty(input, "files", { value: [file], configurable: true }); input.dispatchEvent(new app.w.Event("change")); await app.sleep(80); };
+  const bgPosts = app => app.calls.filter(c => c.path === "/chat-background" && c.method === "POST");
+  const layerUrl = app => app.$("#chat-bg-layer").style.backgroundImage;
+  await t("the button is in the header from the start: nothing to unlock, and the old 'Toggle background' button is gone", () => withApp({}, async app => {
+    const btn = app.$("#header-btns #chat-bg-btn");
+    assert(btn, "the button exists"); assert.notStrictEqual(btn.style.display, "none"); assert.strictEqual(btn.title, "Chat background");
+    assert(![...app.w.document.querySelectorAll("button")].some(b => b.title === "Toggle background"));
+    await app.send("jymer1102"); // the old secret word no longer does anything special
+    assert.deepStrictEqual(app.toasts(), []);
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "no picture until one is chosen");
   }));
-  await t("a saved 'background on' is flagged from the first moment the page loads", () => withApp({ storage: { agent1102_easter: "true" } }, async app => {
-    assert(app.w.document.body.classList.contains("bg-on") && app.w.document.documentElement.classList.contains("bg-on"));
+  await t("clicking it opens the device's own picker: a plain file input for any picture, with no 'capture' (which would force the camera)", () => withApp({}, async app => {
+    const input = app.$("#chat-bg-input"); let opened = 0; input.click = () => { opened++; };
+    app.$("#chat-bg-btn").click(); assert.strictEqual(opened, 1);
+    assert.strictEqual(input.type, "file"); assert(!input.hasAttribute("capture"), "the phone offers camera AND library AND files");
+    for (const part of ["image/*", ".heic", ".heif", ".svg", ".avif"]) assert(input.accept.split(",").includes(part), "accepts " + part);
+  }));
+  await t("a chosen picture goes to the account untouched and shows at once; its saved address is remembered", () => withApp({ routes: bgRoutes() }, async app => {
+    const file = new app.w.File([new Uint8Array([137, 80, 78, 71])], "photo.png", { type: "image/png" });
+    await chooseFile(app, file);
+    const [post] = bgPosts(app); assert.strictEqual(bgPosts(app).length, 1);
+    assert.strictEqual(post.headers["Content-Type"], "image/png"); assert(/^Bearer \S+/.test(post.headers.Authorization));
+    assert.strictEqual(post.body, file, "the file itself is sent, not re-encoded");
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "block"); assert(layerUrl(app).includes("blob:test"), "shown from the local file straight away");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), BG_URL);
+    assert(app.toasts().some(h => /Chat background updated/.test(h)), "success toast");
+    assert.strictEqual(app.$("#chat-bg-btn").disabled, false, "the button works again");
+  }));
+  await t("JPG, GIF, WEBP, SVG, AVIF, BMP and HEIC are all sent; a HEIC with no type from the browser is told apart by its name", () => withApp({ routes: bgRoutes() }, async app => {
+    const cases = [["a.jpg", "image/jpeg", "image/jpeg"], ["a.jpeg", "image/jpg", "image/jpeg"], ["a.gif", "image/gif", "image/gif"], ["a.webp", "image/webp", "image/webp"], ["a.svg", "image/svg+xml", "image/svg+xml"],
+      ["a.avif", "image/avif", "image/avif"], ["a.bmp", "image/bmp", "image/bmp"], ["IMG_0001.HEIC", "", "image/heic"], ["b.heif", "", "image/heif"], ["c.heic", "image/heic", "image/heic"]];
+    for (const [name, type] of cases) await chooseFile(app, new app.w.File([new Uint8Array(8)], name, { type }));
+    assert.deepStrictEqual(bgPosts(app).map(c => c.headers["Content-Type"]), cases.map(c => c[2]));
+  }));
+  await t("a HEIC can't be previewed by most browsers, so it appears once it is saved", () => withApp({ routes: bgRoutes() }, async app => {
+    await chooseFile(app, new app.w.File([new Uint8Array(8)], "IMG_2.heic", { type: "image/heic" }));
+    assert(layerUrl(app).includes("img.test/chat-backgrounds") && !layerUrl(app).includes("blob:"), layerUrl(app));
+  }));
+  await t("a file that isn't a picture, or is over the limit, is refused before anything is sent", () => withApp({ routes: bgRoutes() }, async app => {
+    await chooseFile(app, new app.w.File(["hello"], "notes.txt", { type: "text/plain" }));
+    assert(app.toasts().some(h => /JPG, PNG, GIF, WEBP, SVG, AVIF, BMP or HEIC/.test(h)), app.toasts().join("|"));
+    const big = new app.w.File([new Uint8Array(8)], "big.png", { type: "image/png" }); Object.defineProperty(big, "size", { value: 16 * 1024 * 1024 });
+    await chooseFile(app, big);
+    assert(app.toasts().some(h => /too big.*15 MB/.test(h)), app.toasts().join("|"));
+    assert.strictEqual(bgPosts(app).length, 0); assert.strictEqual(app.$("#chat-bg-layer").style.display, "none");
+  }));
+  await t("if saving fails the reason is shown and the previous background comes back", () => withApp({ storage: { agent1102_chat_bg: "https://img.test/old.png" }, routes: bgRoutes({ "/chat-background": (b, opts) => opts && opts.method === "POST" ? { status: 400, json: { error: "I can't use that file." } } : { status: 200, json: { background: { image_url: "https://img.test/old.png" } } } }) }, async app => {
+    await chooseFile(app, new app.w.File([new Uint8Array(8)], "x.png", { type: "image/png" }));
+    assert(layerUrl(app).includes("img.test/old.png"), layerUrl(app));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), "https://img.test/old.png");
+    assert(app.toasts().some(h => h.includes("I can&#39;t use that file.") || h.includes("I can't use that file.")), app.toasts().join("|"));
+    assert.strictEqual(app.$("#chat-bg-btn").disabled, false);
+  }));
+  await t("the account's saved background is fetched at sign-in and shown; with none saved, a stale copy on this browser is dropped", async () => {
+    await withApp({ routes: bgRoutes({ "/chat-background": () => ({ status: 200, json: { background: { image_url: BG_URL } } }) }) }, async app => {
+      assert.strictEqual(app.$("#chat-bg-layer").style.display, "block"); assert(layerUrl(app).includes("background-1.png"));
+      assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), BG_URL);
+    });
+    await withApp({ storage: { agent1102_chat_bg: "https://img.test/stale.png" }, routes: bgRoutes() }, async app => {
+      assert.strictEqual(app.$("#chat-bg-layer").style.display, "none"); assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), null);
+    });
+  });
+  await t("a saved background shows from the first moment the page loads (before the server has answered)", () => withApp({ storage: { agent1102_chat_bg: BG_URL }, routes: bgRoutes({ "/chat-background": () => new Promise(() => {}) }) }, async app => {
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "block");
+  }));
+  await t("signing out removes it, so the next person on this browser starts clean", () => withApp({ routes: bgRoutes({ "/chat-background": () => ({ status: 200, json: { background: { image_url: BG_URL } } }) }) }, async app => {
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "block");
+    app.peek("showAuth()");
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "none"); assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), null);
+  }));
+  await t("the old background code is gone: no old layer or flags, no leftover browser keys, nothing about it sent to the account", () => withApp({ storage: { agent1102_easter: "true", agent1102_easter_unlocked: "true" } }, async app => {
+    assert.strictEqual(app.$("#bg-layer"), null);
+    assert(!app.w.document.body.classList.contains("bg-on") && !app.w.document.documentElement.classList.contains("bg-on"));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_easter"), null); assert.strictEqual(app.w.localStorage.getItem("agent1102_easter_unlocked"), null);
+    await app.send("dinosaur");
+    const egg = app.calls.filter(c => c.path === "/easter-eggs" && c.method === "POST").pop();
+    assert.deepStrictEqual(egg.body, { eggs: { dino: true, pacman: false } });
+    assert(!/bg-on|#bg-layer|--bg-blur/.test(CSS), "style.css has none of it");
+    assert(!fs.existsSync(path.join(__dirname, "..", "public", "images", "background-image.gif")), "the old 5 MB picture is deleted");
   }));
 
   /* ------------------------------------------------------------ */
@@ -97,33 +170,18 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert(b > r + 60 && b > g + 40, accent + " is a blue");
     assert.strictEqual(accent.toLowerCase(), "#4faafe"); assert(contrast("#0a0a0c", accent) >= 4.5, "dark text on the highlight is readable");
   });
-  await t("light theme, background OFF: replies use the light theme's dark text", () => {
+  await t("light theme: replies use the light theme's dark text, with no special white-text case left over", () => {
     const light = rulesFor(".light").find(r => r.decl["--text"]);
     assert(lum(light.decl["--text"]) < 0.05, "dark text: " + light.decl["--text"]);
-    // nothing outside the bg-on rules turns reply text white in light mode
-    RULES.filter(r => r.selectors.some(s => /^\.light(?!\.bg-on)\b/.test(s) && /\.(ai-text|msg-wrap)/.test(s)))
+    RULES.filter(r => r.selectors.some(s => /^\.light\b/.test(s) && /\.(ai-text|msg-wrap)/.test(s)))
       .forEach(r => { ["--text", "color"].forEach(p => { if (r.decl[p] && /^#[0-9a-f]{3,6}$/i.test(r.decl[p])) assert(lum(r.decl[p]) < 0.5, r.selectors.join() + " " + p); }); });
   });
-  await t("light theme, background ON: replies switch to the dark theme's white text and dark surfaces", () => {
-    const on = rulesFor(".light.bg-on .msg-wrap.ai")[0];
-    assert(on, "the bg-on rule exists");
-    assert(lum(on.decl["--text"]) > 0.85, "white-ish text: " + on.decl["--text"]);
-    assert(lum(on.decl["--text-muted"]) > 0.55, "muted text still light");
-    assert(lum(on.decl["--surface"]) < 0.05 && lum(on.decl["--surface2"]) < 0.05, "surfaces are dark so white text stays readable on them");
-    assert(contrast(on.decl["--text"], on.decl["--surface"]) >= 12);
-    // the backdrop itself is near black, which is the whole reason for white text
-    const dark = rulesFor(":root")[0].decl;
-    assert(lum(dark["--text"]) > 0.7, "the dark theme also uses light text");
-  });
-  await t("every hard-coded light-theme colour used inside a reply has a matching background-ON override", () => {
-    const parts = /\.(ai-text|msg-content-body|chart-block|chart-error-msg|study-block|math-error|mathviz-block|mv-inline|code-block|link-card)\b/;
-    const needed = [];
-    RULES.forEach(r => r.selectors.forEach(s => { const m = /^\.light (?!\.bg-on)(.+)$/.exec(s); if (m && parts.test(m[1])) needed.push(m[1]); }));
-    assert(needed.length >= 5, "found the light rules: " + needed.join(" | "));
-    needed.forEach(rest => assert(RULES.some(r => r.selectors.some(s => s === ".light.bg-on " + rest || s === ".light.bg-on .msg-wrap.ai " + rest)), "no bg-on override for: .light " + rest));
-  });
-  await t("the header, message box and your own bubbles are NOT given the white-text rule (they stay light surfaces)", () => {
-    RULES.forEach(r => r.selectors.forEach(s => { if (/\.bg-on/.test(s)) assert(/\.(msg-wrap\.ai|ai-text|msg-content-body|chart-|study-|math-|mathviz|mv-inline|web-image)/.test(s), "bg-on rule reaches outside replies: " + s); }));
+  await t("the chat background sits behind everything, can't be clicked, is blurred, and is covered by the page colour so text stays readable on any picture", () => {
+    const layer = rulesFor("#chat-bg-layer")[0].decl;
+    assert.strictEqual(layer["z-index"], "-1"); assert.strictEqual(layer["pointer-events"], "none"); assert(/blur\(var\(--chat-bg-blur\)\)/.test(layer.filter));
+    const tint = rulesFor("#chat-bg-layer::after")[0].decl;
+    assert(/var\(--bg\)/.test(tint.background) && /var\(--chat-bg-tint\)/.test(tint.background), tint.background);
+    assert(/^\d+%$/.test(rulesFor(":root")[0].decl["--chat-bg-tint"]));
   });
 
   /* ------------------------------------------------------------ */
