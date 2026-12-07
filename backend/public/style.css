@@ -6,7 +6,8 @@
      ============================================================ */
   --blue:#4faafe;
 
-  --bg-blur:10px; /* background image blur */
+  --chat-bg-blur:10px; /* how much the chat background picture is blurred */
+  --chat-bg-tint:55%;  /* how much of the page colour covers it, so text stays readable on any picture, light or dark */
   --bg:#0a0a0c; --raised:#111116; --surface:#131318; --surface2:#17171d;
   --border:rgba(255,255,255,0.07); --border-hover:color-mix(in srgb, var(--blue) 85%, transparent);
   --text:#f7f7f7; --text-muted:#a3a3ac;
@@ -533,14 +534,18 @@ header .header-btns { grid-column:3; grid-row:1; justify-self:end; flex-wrap:now
 .light .math-error { color:#c0282a; }
 
 /* ============================================================
-   Background image easter egg (sits behind everything, blurred)
+   Chat background (the picture someone chose with the image button in the header; js/chatbackground.js).
+   It sits behind everything and is blurred. A layer of the page colour (dark in the dark theme, light in the light
+   theme) covers it, so the normal text colours stay readable whatever the picture looks like.
    ============================================================ */
-#bg-layer {
+#chat-bg-layer {
   display:none; position:fixed; inset:-24px; z-index:-1; pointer-events:none;
   background-size:cover; background-position:center; background-repeat:no-repeat;
-  filter:blur(var(--bg-blur)); -webkit-filter:blur(var(--bg-blur));
+  filter:blur(var(--chat-bg-blur)); -webkit-filter:blur(var(--chat-bg-blur));
   transform:translateZ(0);
 }
+#chat-bg-layer::after { content:""; position:absolute; inset:0; background:color-mix(in srgb, var(--bg) var(--chat-bg-tint), transparent); }
+#chat-bg-btn:disabled { opacity:0.6; }
 
 /* ============================================================
    Link preview cards (image on top, like a message link preview)
@@ -777,25 +782,6 @@ textarea::-moz-selection, input::-moz-selection { background:#4faafe; color:#0a0
 #header-title::selection, .header-title::selection, .auth-box h1::selection { background:#4faafe; color:#0a0a0c; -webkit-text-fill-color:#0a0a0c; }
 
 /* ============================================================
-   LIGHT THEME + BACKGROUND PICTURE
-   Replies have no bubble, so their text sits straight on the picture. The picture is almost black, so while it
-   is on, a reply uses the dark theme's colours (white text). With the picture off, nothing here applies and the
-   light theme's dark text is used. The header, message box, sidebar and your own message bubbles are solid
-   surfaces, so they keep the light theme either way.
-   js/easter-eggs.js puts the "bg-on" class on <html> and <body> while the picture is showing.
-   ============================================================ */
-.light.bg-on .msg-wrap.ai {
-  --text:#f7f7f7; --text-muted:#c9c9d1; --border:rgba(255,255,255,0.14);
-  --raised:#111116; --surface:#131318; --surface2:#17171d; --ai-bg:#17171d;
-  --card-bg:#141417; --card-border:#2b2b30; --card-inset:#1d1d22;
-}
-/* the few places that hard-code a light-theme colour (found by searching for ".light" above) */
-.light.bg-on .msg-content-body th, .light.bg-on .msg-content-body td { border-color:rgba(255,255,255,0.14); }
-.light.bg-on .msg-content-body th { background:rgba(255,255,255,0.06); }
-.light.bg-on .chart-error-msg, .light.bg-on .math-error { color:#ff6b6d; }
-.light.bg-on .mathviz-block, .light.bg-on .mv-inline { --mv-halo:rgba(15,15,15,0.85); --mv-legend:rgba(15,15,15,0.75); --mv-hole:#1a1a1a; }
-
-/* ============================================================
    Pictures from the web (/photos)
    ============================================================ */
 .web-gallery-block { margin:0.25rem 0 0.5rem; max-width:760px; }
@@ -806,7 +792,7 @@ textarea::-moz-selection, input::-moz-selection { background:#4faafe; color:#0a0
 .web-image-link img { display:block; width:100%; height:100%; object-fit:cover; }
 .web-image figcaption { display:flex; flex-direction:column; gap:0.15rem; padding:0.4rem 0.55rem 0.5rem; font-size:0.78rem; line-height:1.3; }
 .web-image-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--text); }
-.ai-text .web-image-source, .light.bg-on .ai-text .web-image-source { color:var(--text-muted); font-size:0.72rem; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ai-text .web-image-source { color:var(--text-muted); font-size:0.72rem; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ai-text a.web-image-source:hover { color:var(--accent-bright); text-decoration:underline; }
 .web-gallery-note { margin-top:0.55rem; font-size:0.75rem; color:var(--text-muted); }
 
