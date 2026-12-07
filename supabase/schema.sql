@@ -7,8 +7,8 @@
 --
 -- Run it in the Supabase dashboard: SQL Editor -> New query -> paste -> Run.
 --
--- Storage buckets are not in SQL: the server creates the public "chat-uploads" bucket by itself, and the
--- "avatars" bucket (public) holds profile pictures.
+-- Storage buckets are not in SQL: the server creates the public "chat-uploads" and "chat-backgrounds" buckets by itself,
+-- and the "avatars" bucket (public) holds profile pictures.
 
 create extension if not exists pgcrypto;
 
@@ -188,3 +188,65 @@ from public.pacman_highscores g where g.user_id = p.id and p.pacman_high_score i
 --   order by u.created_at desc;
 -- And to see whether something else of yours (a trigger on auth.users, say) is making profile rows:
 --   select event_object_table, trigger_name, action_statement from information_schema.triggers where event_object_schema in ('auth', 'public');
+
+-- ================================================================ chat backgrounds
+-- (added December 2026. Safe to run again.)
+-- The picture behind someone's chat. The file itself is in the public "chat-backgrounds" Storage bucket (the server creates it);
+-- this table has one row per person saying whose it is and where it lives. The person's name is kept up to date by the server when
+-- they change it. Row Level Security is on with no policies, like the other tables: only the server (service_role) can use it.
+create table if not exists public.chat_backgrounds (
+  user_id      uuid primary key references auth.users(id) on delete cascade,
+  username     text,
+  image_url    text not null,
+  content_type text,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+-- for a table that was made by hand: make sure every column the server writes is there
+alter table public.chat_backgrounds add column if not exists username     text;
+alter table public.chat_backgrounds add column if not exists image_url    text;
+alter table public.chat_backgrounds add column if not exists content_type text;
+alter table public.chat_backgrounds add column if not exists created_at   timestamptz not null default now();
+alter table public.chat_backgrounds add column if not exists updated_at   timestamptz not null default now();
+alter table public.chat_backgrounds enable row level security;
+
+-- ---------------------------------------------------------------- the background shows on the profile
+-- profiles.chat_background_url is the same address as chat_backgrounds.image_url, so both are visible in Table Editor -> profiles.
+-- The server writes it, and this trigger keeps it right whenever the table changes (including edits made by hand in the dashboard).
+alter table public.profiles add column if not exists chat_background_url text;
+
+create or replace function public.copy_chat_background_to_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    update public.profiles set chat_background_url = null, updated_at = now() where id = old.user_id;
+    return old;
+  end if;
+
+  insert into public.profiles (id, email, name, phone)
+  select u.id, u.email,
+         nullif(coalesce(u.raw_user_meta_data->>'name', u.raw_user_meta_data->>'full_name'), ''),
+         case when coalesce(regexp_replace(u.phone, '\D', '', 'g'), '') <> '' then '+' || regexp_replace(u.phone, '\D', '', 'g') end
+  from auth.users u
+  where u.id = new.user_id
+  on conflict (id) do nothing;
+
+  update public.profiles set chat_background_url = new.image_url, updated_at = now() where id = new.user_id;
+  return new;
+end;
+$$;
+-- only the trigger uses it: nobody can call it through the API
+revoke all on function public.copy_chat_background_to_profile() from public, anon, authenticated;
+
+drop trigger if exists chat_background_to_profile on public.chat_backgrounds;
+create trigger chat_background_to_profile
+  after insert or update of image_url or delete on public.chat_backgrounds
+  for each row execute function public.copy_chat_background_to_profile();
+
+-- backgrounds saved before this trigger existed
+update public.profiles p set chat_background_url = b.image_url
+from public.chat_backgrounds b where b.user_id = p.id and p.chat_background_url is distinct from b.image_url;
