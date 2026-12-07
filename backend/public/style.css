@@ -410,6 +410,10 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 .ai-text blockquote { margin:0.75rem 0; padding:0.25rem 0 0.25rem 0.9rem; border-left:3px solid rgba(127,127,127,0.5); color:var(--text-muted); }
 .ai-text hr { border:none; border-top:1px solid rgba(127,127,127,0.35); margin:1rem 0; }
 .ai-text a { color:var(--accent); }
+/* a small square of the colour in front of a hex colour like #4faafe (addColorSwatches in render.js); the thin edge keeps white and black visible on either theme, and the checks show through a see-through colour (#4faafe80) */
+.color-chip { white-space:nowrap; }
+.color-swatch { display:inline-block; width:0.8em; height:0.8em; margin-right:0.32em; vertical-align:-0.06em; box-sizing:border-box; border-radius:3px; border:1px solid rgba(127,127,127,0.55);
+  background:linear-gradient(var(--swatch), var(--swatch)), conic-gradient(#b8b8b8 25%, #fff 0 50%, #b8b8b8 0 75%, #fff 0) 0 0 / 6px 6px; }
 .ai-text :not(pre) > code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.88em; padding:0.12em 0.4em; border-radius:6px; background:rgba(127,127,127,0.22); }
 
 /* Tables: scroll horizontally instead of squeezing/wrapping words on narrow screens */
