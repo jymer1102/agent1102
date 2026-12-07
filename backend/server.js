@@ -218,6 +218,7 @@ const L = {
   webImages: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've searched for a lot of pictures.") }),
   title: createLimiter({ windowMs: MIN, max: 30, key: personKey, message: slowDown("Too many requests.") }),
   tts: createLimiter({ windowMs: MIN, max: 60, key: personKey, message: slowDown("Too many read-aloud requests.") }),
+  chatBackground: createLimiter({ windowMs: 10 * MIN, max: 15, key: personKey, message: slowDown("You've changed your chat background a lot.") }),
   settings: createLimiter({ windowMs: 10 * MIN, max: 30, key: personKey, message: slowDown("You've changed your settings a lot. Please wait a few minutes.") }),
   // the admin panel: browsing is generous, asking the AI is not (each question is a paid AI call that reads a lot of chat text)
   admin: createLimiter({ windowMs: MIN, max: 120, key: personKey, message: slowDown("You're using the admin tools very quickly.") }),
@@ -299,6 +300,7 @@ require("./routes/media")(ctx);
 require("./routes/webimages")(ctx);
 require("./routes/auth")(ctx);
 require("./routes/eggs")(ctx);
+require("./routes/chatbackground")(ctx);
 require("./routes/scores")(ctx);
 require("./routes/settings")(ctx);
 require("./routes/authemail")(ctx);
@@ -319,7 +321,9 @@ app.use((err, req, res, next) => {
   if (err.type === "entity.too.large") {
     const msg = req.path === "/auth/avatar"
       ? `That picture is too big. Profile pictures can be up to ${ctx.AVATAR_MAX_BYTES / 1024 / 1024} MB.`
-      : MSG.tooLarge;
+      : req.path === "/chat-background"
+        ? `That picture is too big. Chat backgrounds can be up to ${ctx.CHAT_BG_MAX_BYTES / 1024 / 1024} MB.`
+        : MSG.tooLarge;
     return res.status(413).json({ error: msg });
   }
   if (err.type === "entity.parse.failed") return res.status(400).json({ error: MSG.badRequest });
