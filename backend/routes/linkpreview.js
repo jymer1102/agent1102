@@ -14,7 +14,7 @@ const linkPreviewCache = new Map();
 // Sites that block bots: show a good card anyway.
 const KNOWN_PREVIEWS = {
   "jymer1102.com": { title: "jymer1102", description: "jymer1102's personal website.", image: "/images/jymer1102_logo.png", forceImage: true, siteName: "jymer1102.com" },
-  "linktr.ee": { title: "jymer1102 | Linktree", description: "All of jymer1102's links in one place.", image: "/images/favicon/social-preview.png", siteName: "Linktree" },
+  "linktr.ee": { title: "jymer1102 | Linktree", description: "All of jymer1102's links in one place.", image: "/images/favicon/favicon.png", siteName: "Linktree" },
 };
 
 async function fetchPageHtml(startUrl) {
