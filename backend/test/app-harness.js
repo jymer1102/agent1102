@@ -50,6 +50,7 @@ async function bootApp({ routes = {}, storage = {}, session = {}, light = false,
     "/chats": () => ({ status: 200, json: { chats: [], success: true } }),
     "/title": () => ({ status: 200, json: { title: "Test chat" } }),
     "/easter-eggs": () => ({ status: 200, json: {} }),
+    "/chat-background": () => ({ status: 200, json: { background: null } }), // the account has no chat background
     "/auth/refresh": () => ({ status: 401, json: { error: "no" } }),
   };
   w.fetch = async (url, opts = {}) => {
