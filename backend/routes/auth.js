@@ -134,8 +134,8 @@ app.post("/auth/update", async (req, res) => {
   // keep the profiles table in sync (a complete row: name, email, phone, preferred name)
   await profiles.ensure(user, { ...(hasName ? { name } : {}), ...(hasPreferred ? { preferred_name: preferred } : {}) }).catch(() => {});
   if (hasName) {
-    // keep the username on the score tables in sync too
-    await Promise.all(["trex_highscores", "pacman_highscores"].map(table =>
+    // keep the username on the score tables and the chat background in sync too
+    await Promise.all(["trex_highscores", "pacman_highscores", "chat_backgrounds"].map(table =>
       supabaseAdmin.from(table).update({ username: name }).eq("user_id", user.id)
     ));
     // and the identity columns on saved chats: the name and the author (each separately and ignoring errors, so a column that
@@ -230,12 +230,14 @@ app.delete("/auth/delete", async (req, res) => {
     // a project whose tables were made without the cascade: clear the rows by hand, then try once more
     await supabaseAdmin.from("chats").delete().eq("user_id", userId);
     await supabaseAdmin.from("user_memories").delete().eq("user_id", userId).then(() => {}, () => {}); // ignore if memory.sql was never run
+    await supabaseAdmin.from("chat_backgrounds").delete().eq("user_id", userId).then(() => {}, () => {}); // ignore if schema.sql was never run
     await supabaseAdmin.from("profiles").delete().eq("id", userId);
     ({ error } = await supabaseAdmin.auth.admin.deleteUser(userId));
   }
   if (error) return fail(res, 500, MSG.generic, error);
   auth.invalidate(userId); // the old token must stop working now, not when its cached copy expires
   await removeUserAvatars(userId).catch(err => console.warn("Avatar cleanup failed:", err.message)); // pictures are in Storage, which the cascade doesn't reach
+  if (ctx.removeChatBackgrounds) await ctx.removeChatBackgrounds(userId).catch(err => console.warn("Chat background cleanup failed:", err.message)); // (same for the chat background)
   res.json({ success: true });
 });
 
