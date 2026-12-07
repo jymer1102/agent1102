@@ -158,6 +158,72 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
   }));
 
   /* ------------------------------------------------------------ */
+  console.log("colour swatches: a small square beside a hex colour");
+  const lastReply = app => [...app.w.document.querySelectorAll(".ai-text")].pop(); // (the greeting is the first one)
+  const swatches = root => [...root.querySelectorAll(".color-swatch")];
+  const hexOf = sw => sw.style.getPropertyValue("--swatch");
+  await t("a hex colour in a reply (in `code` or plain text, in bold or a table) gets a square of that colour", () => withApp({}, async app => {
+    app.w.addMsg("ai", "Use `#4faafe` and `#0a0a0c`, or just #fff and **#4faafe80**.\n\n| Name | Colour |\n|---|---|\n| Blue | #1a73e8 |");
+    const body = lastReply(app);
+    assert.deepStrictEqual(swatches(body).map(hexOf), ["#4faafe", "#0a0a0c", "#fff", "#4faafe80", "#1a73e8"]);
+    const code = body.querySelector("code"); assert(code.firstChild.classList.contains("color-swatch"), "inside the code pill, before the text");
+    assert.strictEqual(code.textContent, "#4faafe", "the text itself is unchanged");
+    assert(body.querySelector("strong .color-chip"), "also inside bold");
+    assert(body.querySelector("td .color-chip"), "also in a table");
+  }));
+  await t("things that only look like a colour don't get one: numbers, longer or glued-on text, links, and code blocks", () => withApp({}, async app => {
+    app.w.addMsg("ai", "Issue #123, ranked #1234, id #4faafe1, tag page#abc, entity &#xfff; and [link](https://x.test/#abc123).\n\n```css\ncolor: #4faafe;\n```");
+    assert.strictEqual(swatches(lastReply(app)).length, 0);
+  }));
+  await t("a colour you type in your own message gets its square too, and the message text is unchanged", () => withApp({}, async app => {
+    const typed = "my colours are #4faafe and #0a0a0c, not #12";
+    await app.send(typed);
+    const bubble = app.w.document.querySelector(".msg-wrap.user .msg-text");
+    assert.deepStrictEqual(swatches(bubble).map(hexOf), ["#4faafe", "#0a0a0c"]);
+    assert.strictEqual(bubble.textContent, typed);
+  }));
+  await t("the colour only reaches the page as a plain hex value: nothing typed after it can slip into the square's style", () => withApp({}, async app => {
+    app.w.addMsg("ai", "`#4faafe;background:url(https://evil.test/x)` and #4faafe;background:url(https://evil.test/y)");
+    const sws = swatches(lastReply(app));
+    assert.deepStrictEqual(sws.map(hexOf), ["#4faafe"]); // the code one isn't purely a colour; the plain one stops at the hex
+    assert(sws.every(sw => /^--swatch:\s*#[0-9a-f]{3,8};?$/i.test(sw.getAttribute("style"))), "a swatch's style is only its colour: " + sws.map(sw => sw.getAttribute("style")));
+    assert.deepStrictEqual([...lastReply(app).querySelectorAll("[style]")].filter(e => !e.classList.contains("color-swatch")), [], "no other element got a style")
+  }));
+  await t("the squares have a thin edge (so white and black show on either theme) and show checks through a see-through colour", () => {
+    const sw = rulesFor(".color-swatch")[0].decl;
+    assert(/border:\s*1px solid/.test("border:" + sw.border.replace(/^border:/, "")) || sw.border, "has an edge");
+    assert(/linear-gradient\(var\(--swatch\)/.test(sw.background) && /conic-gradient/.test(sw.background), sw.background);
+    assert.strictEqual(rulesFor(".color-chip")[0].decl["white-space"], "nowrap");
+  });
+
+  /* ------------------------------------------------------------ */
+  console.log("images: the Download button saves a file");
+  const BUCKET_IMG = "https://abc.supabase.co/storage/v1/object/public/chat-uploads/u/pic.png";
+  const imageCard = app => { app.w.addMsg("ai", `![A cat](${BUCKET_IMG})`); return app.w.document.querySelector(".image-card"); };
+  await t("Download fetches the picture through our own server and saves it as a file: it never opens the storage link", () => withApp({ routes: { "/download-image": () => ({ status: 200, bytes: new Uint8Array([137, 80, 78, 71]), type: "image/png", json: {} }) } }, async app => {
+    let opened = 0; app.w.open = () => { opened++; };
+    const card = imageCard(app); card.querySelector(".image-actions button").click(); await app.sleep(60);
+    const call = app.calls.find(c => c.path === "/download-image"); assert(call, "asked our server");
+    assert(/^Bearer \S+/.test(call.headers.Authorization));
+    assert.strictEqual(app.calls.filter(c => c.path.startsWith("/storage/")).length, 0, "never fetched from the storage address itself");
+    assert.strictEqual(opened, 0, "never opened a new tab");
+    assert(/^agent1102-image-.*\.png$/.test(app.w.__lastDownload.name), JSON.stringify(app.w.__lastDownload));
+    assert(/^blob:/.test(app.w.__lastDownload.href), "a saved file, not the bucket link");
+  }));
+  await t("the address sent to our server is the picture's own, without the retry marker the page adds after a failed load", () => withApp({ routes: { "/download-image": () => ({ status: 200, bytes: new Uint8Array(4), type: "image/png", json: {} }) } }, async app => {
+    const card = imageCard(app); card.querySelector("img").src = BUCKET_IMG + "?retry=123";
+    let asked = null; const realFetch = app.w.fetch; app.w.fetch = (u, o) => { if (String(u).includes("/download-image")) asked = new URL(String(u), "http://x/").searchParams.get("url"); return realFetch(u, o); };
+    card.querySelector(".image-actions button").click(); await app.sleep(60);
+    assert.strictEqual(asked, BUCKET_IMG);
+  }));
+  await t("if the download fails the person is told, and still isn't sent to the storage link", () => withApp({ routes: { "/download-image": () => ({ status: 502, json: { error: "I couldn't load that image to download it. Try again in a moment." } }) } }, async app => {
+    let opened = 0; app.w.open = () => { opened++; };
+    const card = imageCard(app); card.querySelector(".image-actions button").click(); await app.sleep(60);
+    assert.strictEqual(opened, 0); assert.strictEqual(app.w.__lastDownload, undefined);
+    assert(app.toasts().some(h => /couldn.t load that image to download/.test(h)), app.toasts().join("|"));
+  }));
+
+  /* ------------------------------------------------------------ */
   console.log("colours in style.css (read from the real stylesheet)");
   await t("text highlight is the app's blue with readable dark text, in every browser engine", () => {
     for (const sel of ["::selection", "::-moz-selection"]) {
