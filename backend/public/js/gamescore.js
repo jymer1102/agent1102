@@ -66,18 +66,22 @@
     safe(() => localStorage.setItem(PENDING, JSON.stringify(all)));
   }
 
-  const sent = {}; // the highest score already sent (or on its way) for each game, in this page
+  // the highest score already sent (or on its way) for each PERSON and game, in this page. It is per person because a game page can stay
+  // open while someone else signs in: one account's "already sent" must never swallow another account's score.
+  const sent = Object.create(null);
+  const sentKey = (sub, game) => `${sub}:${game}`;
 
   // true = the server has it (or does not need it); false = not sent
   async function submit(game, score, opts) {
     if (!ROUTE[game]) return false;
     score = Math.round(Number(score));
     if (!(score > 0)) return false;
-    if (sent[game] >= score) return true;
-    let token = safe(() => localStorage.getItem(TOKEN));
+    let token = safe(() => localStorage.getItem(TOKEN)); // whoever is signed in right now (read first: the memory below is theirs)
     if (!token) return false; // not signed in: there is no account to save it to
-    const sub = whoIs(token), before = sent[game] || 0, keepalive = !!(opts && opts.keepalive);
-    sent[game] = score;
+    const sub = whoIs(token), key = sentKey(sub, game);
+    if (sent[key] >= score) return true; // this same person already sent this score (or a higher one)
+    const before = sent[key] || 0, keepalive = !!(opts && opts.keepalive);
+    sent[key] = score;
     try {
       if (secondsLeft(token) < 60) token = (await freshToken(token)) || token; // about to run out (or already has): get a new one first
       let res = await post(game, score, token, keepalive);
@@ -90,7 +94,7 @@
       if (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429) { console.warn(`agent1102 score not saved (server said ${res.status}).`); return false; }
       throw new Error(`server said ${res.status}`);
     } catch (err) {
-      sent[game] = before;
+      sent[key] = before;
       remember(game, score, sub);
       console.warn("agent1102 score not saved yet, it will be tried again:", err && err.message ? err.message : err);
       return false;
