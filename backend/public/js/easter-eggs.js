@@ -1,86 +1,41 @@
-// Easter egg — background (horizontal / vertical banner)
-  // Two separate flags: "unlocked" (the button stays for good once you find it) and
-  // "active" (whether the background is currently showing).
-  let easterActive = localStorage.getItem("agent1102_easter") === "true";
-  let easterUnlocked = localStorage.getItem("agent1102_easter_unlocked") === "true" || easterActive; // older saves only had "active"
-  if (easterUnlocked) localStorage.setItem("agent1102_easter_unlocked", "true");
-  const easterBtn = document.createElement("button");
-  easterBtn.className = "icon-btn"; easterBtn.title = "Toggle background"; easterBtn.innerHTML = '<i class="fa-solid fa-image"></i>'; easterBtn.style.display = easterUnlocked ? "flex" : "none";
-  headerBtns.prepend(easterBtn);
-
-  // backend/public is the static root, so URLs start at /images/
-  const BG_HORIZONTAL = "/images/jymer1102_horizontal_banner.png";
-  const BG_VERTICAL   = "/images/jymer1102_vertical_banner.png";
-  const portraitQuery = window.matchMedia("(orientation: portrait)");
-  const bgLayer = document.getElementById("bg-layer"); // blurred in style.css (--bg-blur)
-
-  function applyEaster() {
-    // style.css reads this: in light mode the reply text turns white while the (dark) picture is behind it
-    document.documentElement.classList.toggle("bg-on", !!easterActive);
-    document.body.classList.toggle("bg-on", !!easterActive);
-    if (easterActive) {
-      const img = portraitQuery.matches ? BG_VERTICAL : BG_HORIZONTAL;
-      bgLayer.style.backgroundImage = `url('${img}')`;
-      bgLayer.style.display = "block";
-    } else {
-      bgLayer.style.display = "none";
-      bgLayer.style.backgroundImage = "";
-    }
-  }
-
-  function toggleEaster() {
-    easterActive = !easterActive;
-    localStorage.setItem("agent1102_easter", easterActive);
-    // First time: unlock the button permanently. Turning the background off never hides it again.
-    easterUnlocked = true;
-    localStorage.setItem("agent1102_easter_unlocked", "true");
-    easterBtn.style.display = "flex";
-    applyEaster();
-    pushEggs();
-  }
-
-  // Swap image when the device rotates or the window is resized across orientations
-  portraitQuery.addEventListener("change", applyEaster);
-  applyEaster();
-  easterBtn.addEventListener("click", toggleEaster);
+// Easter eggs: the two games (T-Rex and Pac-Man). Typing their secret word the first time unlocks a header button for good.
+  // (The chat background has its own, always-visible button now: see chatbackground.js.)
+  // older versions kept the old background egg's switches in this browser: they are not used any more
+  localStorage.removeItem("agent1102_easter"); localStorage.removeItem("agent1102_easter_unlocked");
 
   // Easter egg — dino game
   let dinoUnlocked = localStorage.getItem("agent1102_dino") === "true";
   const dinoBtn = document.createElement("button");
-  dinoBtn.className = "icon-btn"; dinoBtn.title = "Play Dino Game"; dinoBtn.innerHTML = '<img src="images/dino.png" alt="Dino game">'; dinoBtn.style.display = dinoUnlocked ? "block" : "none";
+  dinoBtn.className = "icon-btn"; dinoBtn.title = "Play Dino Game"; dinoBtn.innerHTML = '<img class="game-icon dino" src="images/dino.png" alt="Dino game">'; dinoBtn.style.display = dinoUnlocked ? "flex" : "none";
   headerBtns.prepend(dinoBtn);
-  function toggleDino() { window.open("/trex/index.html", "_blank"); }
+  function toggleDino() { window.open("/trex", "_blank"); }
   dinoBtn.addEventListener("click", toggleDino);
 
   // Easter egg — PAC-MAN GAME (NEW)
   let pacmanUnlocked = localStorage.getItem("agent1102_pacman") === "true";
   const pacmanBtn = document.createElement("button");
-  pacmanBtn.className = "icon-btn"; pacmanBtn.title = "Play Pac-Man Game"; pacmanBtn.innerHTML = '<img src="images/pacman.png" alt="Pac-Man game">'; pacmanBtn.style.display = pacmanUnlocked ? "block" : "none";
+  pacmanBtn.className = "icon-btn"; pacmanBtn.title = "Play Pac-Man Game"; pacmanBtn.innerHTML = '<img class="game-icon pacman" src="images/pacman.png" alt="Pac-Man game">'; pacmanBtn.style.display = pacmanUnlocked ? "flex" : "none";
   headerBtns.prepend(pacmanBtn);
-  function togglePacman() { window.open("/pacman/index.html", "_blank"); }
+  function togglePacman() { window.open("/pacman", "_blank"); }
   pacmanBtn.addEventListener("click", togglePacman);
 
   // --- Saving progress ---
   // localStorage is just a cache so buttons appear instantly on load. The real copy lives on the account
   // (GET/POST /easter-eggs in server.js), so unlocks follow you to any device or browser.
-  const EGG_STORAGE_KEYS = ["agent1102_easter", "agent1102_easter_unlocked", "agent1102_dino", "agent1102_pacman"];
+  const EGG_STORAGE_KEYS = ["agent1102_dino", "agent1102_pacman"];
 
   function eggsSnapshot() {
-    return { background_unlocked: easterUnlocked, background_on: easterActive, dino: dinoUnlocked, pacman: pacmanUnlocked };
+    return { dino: dinoUnlocked, pacman: pacmanUnlocked };
   }
 
   function saveEggsLocal() {
-    localStorage.setItem("agent1102_easter", easterActive);
-    localStorage.setItem("agent1102_easter_unlocked", easterUnlocked);
     localStorage.setItem("agent1102_dino", dinoUnlocked);
     localStorage.setItem("agent1102_pacman", pacmanUnlocked);
   }
 
   function applyEggUI() {
-    easterBtn.style.display = easterUnlocked ? "flex" : "none";
-    dinoBtn.style.display = dinoUnlocked ? "block" : "none";
-    pacmanBtn.style.display = pacmanUnlocked ? "block" : "none";
-    applyEaster();
+    dinoBtn.style.display = dinoUnlocked ? "flex" : "none";
+    pacmanBtn.style.display = pacmanUnlocked ? "flex" : "none";
   }
 
   // Send the current state to the account. The server only ever adds unlocks, never removes them.
@@ -102,14 +57,10 @@
       const res = await fetch(`${BACKEND_URL}/easter-eggs`, { headers: { "Authorization": `Bearer ${userToken}` } });
       if (!res.ok) return; // keep whatever is cached
       const saved = (await res.json()).eggs || {};
-      const hasBackgroundPref = typeof saved.background_on === "boolean";
       // anything found on this browser before progress was saved to accounts gets uploaded once
-      const needsUpload = (easterUnlocked && !saved.background_unlocked) || (dinoUnlocked && !saved.dino) ||
-                          (pacmanUnlocked && !saved.pacman) || (easterUnlocked && !hasBackgroundPref);
-      easterUnlocked = easterUnlocked || !!saved.background_unlocked || saved.background_on === true;
+      const needsUpload = (dinoUnlocked && !saved.dino) || (pacmanUnlocked && !saved.pacman);
       dinoUnlocked   = dinoUnlocked   || !!saved.dino;
       pacmanUnlocked = pacmanUnlocked || !!saved.pacman;
-      if (hasBackgroundPref) easterActive = saved.background_on;
       saveEggsLocal();
       applyEggUI();
       if (needsUpload) pushEggs();
@@ -119,7 +70,7 @@
   // On sign-out: progress belongs to the account, so clear it from this browser (it comes back at the next sign-in)
   function resetEasterEggs() {
     EGG_STORAGE_KEYS.forEach(k => localStorage.removeItem(k));
-    easterActive = false; easterUnlocked = false; dinoUnlocked = false; pacmanUnlocked = false;
+    dinoUnlocked = false; pacmanUnlocked = false;
     applyEggUI();
   }
 
@@ -130,17 +81,11 @@
   // Typing a secret word only matters the FIRST time: it unlocks the button.
   // After that the word is left alone (it can be sent as a normal message) and
   // only the header buttons are used.
-  if (val === "jymer1102" && !easterUnlocked) { 
-    input.value = ""; 
-    toggleEaster(); // turns the background on and unlocks the button for good
-    showToast('Easter egg unlocked! <i class="fa-solid fa-lock-open"></i> Use the image button to toggle it anytime.');
-  }
-
   if ((val === "dinosaur" || val === "trex" || val === "t-rex") && !dinoUnlocked) { 
     input.value = ""; 
     dinoUnlocked = true; 
     localStorage.setItem("agent1102_dino","true"); 
-    dinoBtn.style.display = "block"; 
+    dinoBtn.style.display = "flex"; 
     pushEggs(); 
     showToast("Dino game unlocked! Click the T-Rex button anytime to play!"); 
   }
@@ -149,7 +94,7 @@
     input.value = ""; 
     pacmanUnlocked = true; 
     localStorage.setItem("agent1102_pacman","true"); 
-    pacmanBtn.style.display = "block"; 
+    pacmanBtn.style.display = "flex"; 
     pushEggs(); 
     showToast("Pac-Man game unlocked! Click the Pac-Man button anytime to play!"); 
   }

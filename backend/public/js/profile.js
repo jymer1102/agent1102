@@ -31,6 +31,24 @@
     if (name) localStorage.setItem("agent1102_name", name); else localStorage.removeItem("agent1102_name");
     document.getElementById("settings-name").textContent = name || "Account";
   }
+  // First and last name, kept separately so the two boxes in Settings can be filled. Accounts made before the two boxes existed only
+  // have one name: it is split at its first space (the first word is the first name, the rest is the last name).
+  function setNameParts(first, last, fullName) {
+    first = String(first || "").trim(); last = String(last || "").trim();
+    if (!first && !last) {
+      const t = String(fullName || "").replace(/\s+/g, " ").trim(), i = t.indexOf(" ");
+      first = i < 0 ? t : t.slice(0, i); last = i < 0 ? "" : t.slice(i + 1);
+    }
+    if (first) localStorage.setItem("agent1102_first", first); else localStorage.removeItem("agent1102_first");
+    if (last) localStorage.setItem("agent1102_last", last); else localStorage.removeItem("agent1102_last");
+  }
+  // What the AI calls this person (Settings -> Profile -> Preferred name). Kept so the box is filled the moment Settings opens.
+  function setPreferredName(name) {
+    name = String(name || "").trim();
+    if (name) localStorage.setItem("agent1102_preferred", name); else localStorage.removeItem("agent1102_preferred");
+    const box = document.getElementById("profile-preferred");
+    if (box && document.activeElement !== box) box.value = name; // (never overwrite what someone is typing right now)
+  }
   function setAccountEmail(email) {
     document.getElementById("profile-email-current").textContent = email || "\u2014";
   }
@@ -39,7 +57,7 @@
     document.getElementById("profile-email-pending").hidden = !email;
     document.getElementById("profile-email-pending-address").textContent = email || "";
   }
-  function clearAccountDisplay() { setDisplayName(""); setAccountEmail(""); setPendingEmail(""); }
+  function clearAccountDisplay() { setDisplayName(""); setNameParts("", "", ""); setPreferredName(""); setAccountEmail(""); setPendingEmail(""); }
   setDisplayName(localStorage.getItem("agent1102_name"));
 
   // Show the cached picture immediately. (Older versions cached the image itself as base64, so only trust real URLs.)
@@ -53,7 +71,8 @@
       if (!res.ok) return; // e.g. offline or no profile row yet: keep whatever is cached
       const { profile } = await res.json();
       setAvatar(profile?.avatar_url || null);
-      if (profile?.name) setDisplayName(profile.name);
+      if (profile?.name) { setDisplayName(profile.name); setNameParts(profile.first_name, profile.last_name, profile.name); }
+      setPreferredName(profile?.preferred_name || "");
       setAccountEmail(profile?.email || "");
       setPendingEmail(profile?.pendingEmail || "");
     } catch { /* network error: keep whatever is cached */ }

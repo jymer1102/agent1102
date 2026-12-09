@@ -11118,25 +11118,23 @@ var finishState = (function(){
 // (state when player has lost last life)
 
 // --- agent1102 HIGH SCORE SYNC ---
-// Sends the finished run's score to the player's agent1102 account (one request per game).
-// The server only keeps it if it beats their saved Pac-Man high score.
-var submitScoreToagent1102 = function(score) {
-    var token;
-    try { token = localStorage.getItem("agent1102_token"); } catch (e) { return; }
-    if (!token || practiceMode || !(score > 0)) return;
-    var BACKEND_URL = "https://agent1102.onrender.com";
-    fetch(BACKEND_URL + "/pacman-score", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ score: Math.round(score), token: token })
-    })
-    .then(function(response) {
-        if (!response.ok) throw new Error("Server returned a " + response.status + " error.");
-        return response.json();
-    })
-    .then(function(data) { console.log("agent1102 Sync:", data.message); })
-    .catch(function(err) { console.warn("agent1102 Sync failed:", err); });
+// Sends the player's score to their agent1102 account. The server only keeps it if it beats their saved Pac-Man high score.
+// The sending itself (refreshing an expired sign-in, trying again later if the connection is down) is in /js/gamescore.js.
+// It happens when a game ends AND when the page is left or hidden mid-game, so a run is not lost by closing the tab.
+var submitScoreToagent1102 = function(score, keepalive) {
+    if (practiceMode || !(score > 0)) return;
+    if (!window.agent1102Scores) { console.warn("agent1102 Sync: /js/gamescore.js did not load, the score was not sent."); return; }
+    window.agent1102Scores.submit("pacman", score, { keepalive: !!keepalive });
 };
+(function() {
+    var sendRunningScore = function() {
+        try { submitScoreToagent1102(getScore(), true); } catch (e) { /* the game is not ready yet */ }
+    };
+    window.addEventListener("pagehide", sendRunningScore);
+    document.addEventListener("visibilitychange", function() {
+        if (document.visibilityState === "hidden") sendRunningScore();
+    });
+})();
 
 var overState = (function() {
     var frames;

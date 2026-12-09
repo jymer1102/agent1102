@@ -42,17 +42,19 @@
   window.addEventListener("agent1102:banned", (e) => {
     if (!userToken) return; // on the sign-in screen the sign-in itself shows the reason
     const message = (e.detail && e.detail.message) || BANNED;
+    const revoked = e.detail && e.detail.revoked; // what the server knows: suspended or banned, until when, and why
     showAuth();
     setMode("signin");
+    if (revoked && window.agent1102Revoked) return agent1102Revoked.show(revoked); // the "Access revoked" page
     setAuthMessage(message);
   });
-  // While signed in, ask the server every minute (and when you come back to the tab) whether this account is still allowed. That is
+  // While signed in, ask the server every 20 seconds (and when you come back to the tab) whether this account is still allowed. That is
   // what signs a banned person out even if they are just sitting on the page.
   function checkStillAllowed() {
     if (!userToken || document.visibilityState === "hidden") return;
     fetch(`${BACKEND_URL}/auth/session`, { headers: { "Authorization": `Bearer ${userToken}` } }).catch(() => { /* offline: try again next time */ });
   }
-  setInterval(checkStillAllowed, 60 * 1000);
+  setInterval(checkStillAllowed, 20 * 1000);
 
   // Background tabs throttle timers, so also top the token up when you come back to the tab
   document.addEventListener("visibilitychange", () => {
@@ -78,7 +80,7 @@
   document.getElementById("github-btn").addEventListener("click", () => { agent1102Session.begin(authStay.checked); window.location.href = `${BACKEND_URL}/auth/oauth/github`; });
 
   // The sign-in box has four modes, and this one function decides what each of them shows:
-  //   signin  email + password                 signup  name, email, password + confirm
+  //   signin  email + password                 signup  first + last name, preferred name (optional), phone (optional), email, password + confirm
   //   forgot  email only: emails a reset link  reset   a new password + confirm, after opening that link
   let mode = "signin";
   const SUBMIT_TEXT = { signin: "Sign In", signup: "Sign Up", forgot: "Send reset link", reset: "Save new password" };
@@ -90,7 +92,8 @@
   function setMode(next) {
     mode = next;
     const signup = next === "signup", forgot = next === "forgot", reset = next === "reset", plain = next === "signin" || signup;
-    authName.style.display = signup ? "block" : "none";
+    authNameRow.style.display = signup ? "flex" : "none";
+    authPreferred.style.display = signup ? "block" : "none";
     authPhone.style.display = signup ? "block" : "none";
     authEmail.style.display = reset ? "none" : "block";
     authPasswordWrap.style.display = forgot ? "none" : "flex";
@@ -128,6 +131,9 @@
     authSubmit.disabled = false;
     authSubmit.textContent = SUBMIT_TEXT[mode];
   }
+  // Sent with every sign-in step so the server can tell whether this browser has already been confirmed by email. "Stay signed in"
+  // unticked means a shared computer: the browser is then not remembered after the code.
+  const deviceFields = () => ({ deviceToken: agent1102Session.deviceToken(), trustDevice: authStay.checked });
   const busyAuthButton = () => { authSubmit.disabled = true; authSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin-pulse"></i> Loading...'; };
   const postJson = (path, body, token) => fetch(`${BACKEND_URL}${path}`, {
     method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) }, body: JSON.stringify(body),
@@ -141,29 +147,32 @@
     localStorage.setItem("agent1102_token", userToken);
     localStorage.setItem("agent1102_refresh_token", data.session.refresh_token);
     localStorage.setItem("agent1102_name", data.user?.user_metadata?.name || name || "");
+    setPreferredName(data.user?.user_metadata?.preferred_name || "");
+    setNameParts(data.user?.user_metadata?.first_name, data.user?.user_metadata?.last_name, localStorage.getItem("agent1102_name"));
     setDisplayName(localStorage.getItem("agent1102_name")); // the name on the sidebar's Settings button
     hidePasswords();
     showApp();
   }
 
-  // The 6-digit code from a sign-up or "forgot password" email, in the full-screen code window (js/codedialog.js). The link in the
+  // The emailed code (6 digits, or what the server says) from a sign-up or "forgot password" email, in the full-screen code window (js/codedialog.js). The link in the
   // same email still works: whichever the person uses first. "signup" signs them in; "recovery" goes on to choosing a new password.
   async function openEmailCode(email, type) {
-    const signup = type === "signup";
+    const signup = type === "signup", login = type === "login"; // "login": a new device, so the sign-in itself needs an emailed code
     const outcome = await agent1102CodeDialog.open({
-      title: signup ? "Confirm your email" : "Check your email",
+      title: signup ? "Confirm your email" : login ? "Confirm it's you" : "Check your email",
       email,
-      note: "If the email has a link instead of a code, open the link. Can't find it? Check your spam folder.",
+      note: login ? "I don't recognise this device, so I sent a code to your email. Can't find it? Check your spam folder."
+        : "If the email has a link instead of a code, open the link. Can't find it? Check your spam folder.",
       resend: async () => {
-        const res = await postJson(signup ? "/auth/resend" : "/auth/forgot", { email });
+        const res = await postJson(signup || login ? "/auth/resend" : "/auth/forgot", login ? { email, type: "login" } : { email });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) throw new Error(data.error || "I couldn't send a new code. Please try again in a moment.");
       },
       verify: async (code) => {
         let res;
-        try { res = await postJson("/auth/verify-code", { email, code, type }); } catch (_) { throw new Error(NO_SERVER); }
+        try { res = await postJson("/auth/verify-code", { email, code, type, ...deviceFields() }); } catch (_) { throw new Error(NO_SERVER); }
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.error || !data.session) {
+        if (!res.ok || data.error || (!data.session && !data.revoked)) { // (revoked: the code was right, but the account is suspended or banned)
           const err = new Error(data.error || "That code isn't right, or it has expired. Check your newest email, or ask for a new code.");
           if (data.code === "user_banned") err.closeDialog = true; // nothing more to try: close and show the reason
           throw err;
@@ -172,8 +181,9 @@
       },
     });
     if (!outcome.ok) { if (outcome.error) setAuthMessage(outcome.error.message); return; }
+    if (outcome.result.revoked) { showAuth(); setMode("signin"); agent1102Revoked.show(outcome.result.revoked); return; } // the code was right, but the account is suspended or banned
     const { session, user } = outcome.result;
-    if (signup) return completeSignIn({ session, user }, "");
+    if (signup || login) return completeSignIn({ session, user }, "");
     // a reset code was accepted: the same thing the reset-password link does (this tab only, and only to set the new password)
     sessionStorage.setItem("agent1102_recovery", JSON.stringify({ a: session.access_token, r: session.refresh_token }));
     setMode("reset");
@@ -187,20 +197,33 @@
     const email = authEmail.value.trim();
     const password = authPassword.value.trim();
     const confirmPassword = authConfirm.value.trim();
-    const name = authName.value.trim();
+    const firstName = authFirst.value.trim(), lastName = authLast.value.trim();
+    const name = [firstName, lastName].filter(Boolean).join(" ");
     const phone = authPhone.value.trim();
-    if (!email || !password || (signup && !name)) { setAuthMessage(signup ? "Please fill in your name, email and password." : "Please enter your email and password."); return; }
+    const preferredName = authPreferred.value.trim(); // what the AI calls the person (optional)
+    if (!email || !password || (signup && (!firstName || !lastName))) { setAuthMessage(signup ? "Please fill in your first name, last name, email and password." : "Please enter your email and password."); return; }
     if (signup && password !== confirmPassword) { setAuthMessage(confirmPassword ? "The two passwords don't match. Please type them again." : "Please type your password a second time to confirm it."); return; }
     busyAuthButton();
     try {
-      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, phone } : { email, password, name, phone });
+      const res = await postJson(signup ? "/auth/signup" : "/auth/login", signup ? { email, password, confirmPassword, name, firstName, lastName, preferredName, phone, ...deviceFields() } : { email, password, name, phone, ...deviceFields() });
       const data = await res.json().catch(() => ({}));
       if (data.error) { setAuthMessage(data.error); authResend.hidden = !data.needsConfirmation; resetAuthButton(); return; }
+      if (data.revoked) { resetAuthButton(); agent1102Revoked.show(data.revoked); return; } // suspended or banned, and no emailed code is needed here
+      if (data.needsDeviceVerification) {
+        // the password was right, but this browser hasn't been confirmed (or the new account's email hasn't): a code was emailed
+        const sentTo = data.email || email;
+        setAuthMessage(signup ? `Almost there! I sent a code to ${sentTo} to confirm your email. Enter the ${agent1102CodeDialog.length}-digit code and you'll be signed in. It can take a minute, and it may land in your spam folder.`
+          : `I don't recognise this device, so I sent a ${agent1102CodeDialog.length}-digit code to ${sentTo}. Enter it to finish signing in.`, true);
+        authResend.hidden = true;
+        resetAuthButton();
+        openEmailCode(sentTo, "login");
+        return;
+      }
       if (!data.session) {
         // Supabase's "Confirm email" setting is on: the account was created but
         // needs email confirmation before it gets a session.
         if (data.needsConfirmation) {
-          setAuthMessage(`Almost there! I sent a confirmation email to ${email}. Enter the 6-digit code from it (or open the link in it) and you'll be signed in. It can take a minute, and it may land in your spam folder.`, true);
+          setAuthMessage(`Almost there! I sent a confirmation email to ${email}. Enter the ${agent1102CodeDialog.length}-digit code from it (or open the link in it) and you'll be signed in. It can take a minute, and it may land in your spam folder.`, true);
           authResend.hidden = false;
           resetAuthButton();
           openEmailCode(email, "signup");
@@ -256,9 +279,10 @@
     if (password !== confirmPassword) { setAuthMessage("The two passwords don't match. Please type them again."); return; }
     busyAuthButton();
     try {
-      const res = await postJson("/auth/password", { password, confirmPassword }, rec.a);
+      const res = await postJson("/auth/password", { password, confirmPassword, ...deviceFields() }, rec.a);
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { sessionStorage.removeItem("agent1102_recovery"); setMode("forgot"); setAuthMessage(LINK_EXPIRED); resetAuthButton(); return; }
+      if (data.needsCurrentPassword) { setAuthMessage("I can't reset a password I don't know the current one for right now. Please contact the site owner for help."); resetAuthButton(); return; }
       if (!res.ok || data.error) { setAuthMessage(data.error || "I couldn't change your password. Please try again."); resetAuthButton(); return; }
       sessionStorage.removeItem("agent1102_recovery");
       agent1102Session.begin(true);
@@ -284,12 +308,17 @@
     if (!userToken) return; // the refresh was rejected and showAuth() already ran
     loadProfile(); // fetches the saved profile picture; not awaited so the chat isn't held up
     if (typeof loadEasterEggs === "function") loadEasterEggs(); // unlocked easter eggs follow the account; also not awaited
+    if (window.agent1102ChatBackground) agent1102ChatBackground.load(); // so does the chat background; also not awaited
+    if (window.agent1102Admin) agent1102Admin.refresh();               // shows the admin button if (and only if) this account is an admin
+    if (window.agent1102Announcements) agent1102Announcements.start(); // notifications from the site owner
     if (history.length === 0) addGreeting();
     loadChats();
   }
 
   function showAuth() {
     agent1102CodeDialog.close();         // no code window left open over the sign-in screen
+    if (window.agent1102Admin) agent1102Admin.reset();                 // the admin button and window belong to the account that just left
+    if (window.agent1102Announcements) agent1102Announcements.clear();
     agent1102CodeDialog.clearVerified(); // and a code accepted in this session doesn't carry over to the next person
     appEl.style.display = "none";
     authScreen.style.display = "flex";
@@ -307,6 +336,7 @@
     agent1102Settings.forgetLoaded(); // and don't keep the last person's AI settings around for the next one
     // easter egg progress belongs to the account, so the next person on this browser starts clean
     if (typeof resetEasterEggs === "function") resetEasterEggs();
+    if (window.agent1102ChatBackground) agent1102ChatBackground.reset(); // the chat background belongs to the account too
   }
 
   // Where the links in the emails (and a failed Discord/GitHub sign-in) send people back to the page. oauth-callback.js sets these.

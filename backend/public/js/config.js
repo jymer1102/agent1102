@@ -1,10 +1,13 @@
-const BACKEND_URL = "https://agent1102.onrender.com";
+const BACKEND_URL = "https://agent1102.jymer1102.com";
 
   // Elements
   const authScreen = document.getElementById("auth-screen");
   const appEl = document.getElementById("app");
   const authForm = document.getElementById("auth-form");
-  const authName = document.getElementById("auth-name");
+  const authNameRow = document.getElementById("auth-name-row");
+  const authFirst = document.getElementById("auth-first");
+  const authLast = document.getElementById("auth-last");
+  const authPreferred = document.getElementById("auth-preferred");
   const authPhone = document.getElementById("auth-phone");
   const authEmail = document.getElementById("auth-email");
   const authPassword = document.getElementById("auth-password");

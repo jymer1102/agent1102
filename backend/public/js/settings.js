@@ -1,6 +1,6 @@
 // ============================================================
 //  Settings: the window opened from the button at the bottom of the sidebar.
-//    Profile      picture (with a small x to remove it), username, email, password
+//    Profile      picture (with a small x to remove it), name (click it to edit first and last name), preferred name (what the AI calls you), email, password
 //    AI           how the AI should talk to you, what it should know about you, saved memories,
 //                 and your own Groq API key (the "Suggested" option)
 //    Danger Zone  log out, delete account
@@ -10,7 +10,7 @@
   "use strict";
 
   const $ = id => document.getElementById(id);
-  const tabs = [...document.querySelectorAll(".settings-tab")];
+  const tabs = [...document.querySelectorAll(".settings-tab:not(.admin-tab)")];
   const pages = { profile: $("page-profile"), ai: $("page-ai"), danger: $("page-danger") };
   const SERVER_DOWN = "I can't reach the server right now. Check your connection and try again.";
   const GENERIC = "Something went wrong. Please try again.";
@@ -31,6 +31,7 @@
       const err = new Error(data.error || GENERIC);
       err.status = res.status;
       err.needsCode = !!data.needsCode; // Supabase wants a fresh emailed code before it will change the password
+      err.needsCurrentPassword = !!data.needsCurrentPassword; // Supabase also wants the old password (or the one typed was wrong)
       err.badCode = !!data.badCode;     // the code that was typed is wrong or has expired
       throw err;
     }
@@ -54,8 +55,18 @@
 
   // empties the password boxes
   function resetPasswordForm() {
-    for (const id of ["profile-password", "profile-password-confirm"]) $(id).value = "";
+    for (const id of ["profile-password", "profile-password-confirm", "profile-password-current"]) $(id).value = "";
+    currentNeeded = false;
     hidePasswords();
+    showPasswordForm(false); // back to just the "Change password" button
+  }
+
+  // The boxes stay hidden until the "Change password" button is pressed
+  function showPasswordForm(show, focus) {
+    $("password-form").hidden = !show;
+    $("show-password-form").hidden = show;
+    $("show-password-form").setAttribute("aria-expanded", String(show));
+    if (show && focus) $("profile-password-current").focus();
   }
 
   // ---------- open / close / pages ----------
@@ -77,10 +88,12 @@
     if (!userToken) return;
     if (typeof closeSidebarFn === "function") closeSidebarFn(); // on a phone the sidebar covers the screen
     returnFocus = document.activeElement;
-    $("profile-name").value = localStorage.getItem("agent1102_name") || "";
+    closeNameEdit();
+    $("profile-preferred").value = localStorage.getItem("agent1102_preferred") || "";
     $("profile-email").value = "";
     resetPasswordForm();
     say($("profile-msg"), "");
+    loadEmails(); // the list of emails (and any that were just confirmed)
     selectPage(page || "profile", false);
     settingsModal.classList.add("open");
     tabs.find(t => t.getAttribute("aria-selected") === "true").focus();
@@ -90,7 +103,7 @@
   function closeSettings() {
     if (!isOpen()) return;
     settingsModal.classList.remove("open");
-    resetPasswordForm(); $("groq-key").value = ""; // nothing secret is left sitting in a hidden box
+    resetPasswordForm(); $("ai-key").value = ""; // nothing secret is left sitting in a hidden box
     hidePasswords();
     // Put focus back where it came from. The Settings button lives in the sidebar, which closed when this window opened, so it usually
     // can't take focus any more: then use the button that opens the sidebar. (Check that the focus really landed: a hidden element
@@ -141,23 +154,113 @@
     });
   }
 
+  // Name: shown as plain text. Clicking it opens the first and last name boxes (with Save and Cancel); saving closes them again.
+  const nameShow = $("profile-name-show"), nameEdit = $("profile-name-edit");
+  const currentName = () => localStorage.getItem("agent1102_name") || "";
+  function showNameText() { $("profile-name-text").textContent = currentName() || "\u2014"; }
+  function closeNameEdit() {
+    nameEdit.hidden = true; nameShow.hidden = false; nameShow.setAttribute("aria-expanded", "false");
+    showNameText();
+  }
+  function openNameEdit() {
+    let first = localStorage.getItem("agent1102_first") || "", last = localStorage.getItem("agent1102_last") || "";
+    if (!first && !last) { const t = currentName().replace(/\s+/g, " ").trim(), i = t.indexOf(" "); first = i < 0 ? t : t.slice(0, i); last = i < 0 ? "" : t.slice(i + 1); }
+    $("profile-first").value = first; $("profile-last").value = last;
+    nameShow.hidden = true; nameEdit.hidden = false; nameShow.setAttribute("aria-expanded", "true");
+    say(profileMsg, "");
+    $("profile-first").focus();
+  }
+  nameShow.addEventListener("click", openNameEdit);
+  $("cancel-name").addEventListener("click", () => { closeNameEdit(); nameShow.focus(); });
+  nameEdit.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.stopPropagation(); closeNameEdit(); nameShow.focus(); } // Escape closes the boxes, not the whole window
+    else if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("save-name").click(); }
+  });
   $("save-name").addEventListener("click", () => {
-    const name = $("profile-name").value.trim();
-    if (!name) return say(profileMsg, "Type the name you'd like to use first.", "err");
-    saveProfileField($("save-name"), { name }, "Username saved.", () => setDisplayName(name));
+    const firstName = $("profile-first").value.trim(), lastName = $("profile-last").value.trim();
+    if (!firstName || !lastName) return say(profileMsg, "Type your first and last name first.", "err");
+    saveProfileField($("save-name"), { firstName, lastName }, "Name saved.", () => {
+      setDisplayName(`${firstName} ${lastName}`); setNameParts(firstName, lastName);
+      closeNameEdit(); nameShow.focus();
+    });
   });
 
-  // Change email: Supabase emails a confirmation link to the NEW address. The address only changes once that link is opened.
+  // Preferred name: what the AI calls the person. Empty is allowed: it clears it, and the AI then uses no name.
+  $("save-preferred").addEventListener("click", () => {
+    const preferredName = $("profile-preferred").value.trim();
+    saveProfileField($("save-preferred"), { preferredName }, preferredName ? "Preferred name saved. The AI will call you that." : "Preferred name cleared.", () => setPreferredName(preferredName));
+  });
+
+  // Emails: an account can have several and sign in with any CONFIRMED one. A new one is sent a confirmation link by Supabase and only
+  // works once that link is opened (it shows as "Waiting for confirmation" until then). The main email can't be removed.
+  const emailList = $("email-list");
+  function renderEmails(list) {
+    emailList.textContent = "";
+    for (const item of list || []) {
+      const li = document.createElement("li");
+      li.className = "email-item";
+      const addr = document.createElement("span");
+      addr.className = "email-addr"; addr.textContent = item.email;
+      const tag = document.createElement("span");
+      tag.className = "email-tag" + (item.verified ? "" : " waiting");
+      tag.textContent = item.primary ? "Main" : item.verified ? "Confirmed" : "Waiting for confirmation";
+      li.append(addr, tag);
+      if (!item.primary && item.verified) { // a confirmed email can be made the main one (where codes and resets are sent)
+        const mk = document.createElement("button");
+        mk.type = "button"; mk.className = "modal-btn primary email-make-main";
+        mk.textContent = "Make main"; mk.setAttribute("aria-label", `Make ${item.email} my main email`);
+        mk.addEventListener("click", () => busy(mk, () => makeMainEmail(item)));
+        li.append(mk);
+      }
+      if (!item.primary) {
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.className = "modal-btn subtle email-remove";
+        rm.textContent = "Remove"; rm.setAttribute("aria-label", `Remove ${item.email}`);
+        rm.addEventListener("click", () => busy(rm, async () => {
+          say(profileMsg, "");
+          try { const r = await api("DELETE", "/auth/emails", { email: item.email }); renderEmails(r.emails); say(profileMsg, `${item.email} was removed. You can't sign in with it any more.`, "ok"); }
+          catch (e) { say(profileMsg, e.message, "err"); }
+        }));
+        li.append(rm);
+      }
+      emailList.append(li);
+    }
+  }
+  // Make a confirmed email the main one. It changes where the account's sign-in codes and password resets go, so it is confirmed with a code
+  // emailed to the CURRENT main email (the same full-screen code window as a password change).
+  async function makeMainEmail(item) {
+    say(profileMsg, "");
+    let sent;
+    try { sent = await api("POST", "/auth/emails/main/code"); } catch (e) { return say(profileMsg, e.message, "err"); }
+    const outcome = await window.agent1102CodeDialog.open({
+      title: "Confirm it's you",
+      email: sent.sentTo,
+      note: `From now on, sign-in codes and password resets will go to ${item.email}.`,
+      resend: () => api("POST", "/auth/emails/main/code"),
+      verify: async code => {
+        try { return await api("POST", "/auth/emails/main", { email: item.email, code }); }
+        catch (e) { if (!e.badCode) e.closeDialog = true; throw e; } // a wrong code keeps the window open for another try
+      },
+    });
+    if (!outcome.ok) { if (outcome.error) say(profileMsg, outcome.error.message || String(outcome.error), "err"); return; }
+    setAccountEmail(item.email);
+    if (outcome.result.emails) renderEmails(outcome.result.emails); else loadEmails();
+    say(profileMsg, `${item.email} is now your main email. Sign-in codes and password resets go there. You can still sign in with your other emails.`, "ok");
+  }
+  async function loadEmails() {
+    try { const r = await api("GET", "/auth/emails"); renderEmails(r.emails); } catch (_) { /* the list just stays as it was */ }
+  }
+
   $("save-email").addEventListener("click", () => busy($("save-email"), async () => {
     const email = $("profile-email").value.trim();
-    if (!email) return say(profileMsg, "Type your new email address first.", "err");
+    if (!email) return say(profileMsg, "Type the email address you want to add first.", "err");
     say(profileMsg, "");
     try {
       const r = await api("POST", "/auth/email/change", { email });
       $("profile-email").value = "";
-      if (r.changed) { setAccountEmail(r.email); setPendingEmail(""); return say(profileMsg, "Email changed.", "ok"); }
       setPendingEmail(r.pendingEmail || email);
-      say(profileMsg, `Check your inbox: I sent a confirmation link to ${r.pendingEmail || email}. Your email stays the same until you open it.`, "ok");
+      say(profileMsg, `Check your inbox: I sent a confirmation link to ${r.pendingEmail || email}. Once you open it, you can sign in with that email too.`, "ok");
+      loadEmails();
     } catch (e) { say(profileMsg, e.message, "err"); }
   }));
 
@@ -173,21 +276,39 @@
     return true;
   }
   const sendPasswordCode = () => api("POST", "/auth/password/code");
+  // Some Supabase projects also want the OLD password to change it ("Require current password when updating"). The box is always there;
+  // whatever is typed in it goes along with every password change, and once Supabase has asked for it, it can't be left empty.
+  const currentPassword = () => $("profile-password-current").value;
+  let currentNeeded = false; // set once Supabase has asked for it, after which it can't be left empty
+  const currentPasswordShowing = () => currentNeeded;
+  // (deviceToken + trustDevice: once the password is changed with an emailed code, this browser is remembered so it isn't asked for another code at its next sign-in)
+  const passwordBody = extra => ({ password: newPassword(), confirmPassword: newPasswordAgain(), ...(currentPassword() ? { currentPassword: currentPassword() } : {}), deviceToken: agent1102Session.deviceToken(), trustDevice: agent1102Session.stay(), ...extra });
+  function askForCurrentPassword(wasWrong) {
+    currentNeeded = true;
+    $("profile-password-current").scrollIntoView({ block: "center", behavior: "smooth" });
+    $("profile-password-current").focus();
+    say(profileMsg, wasWrong ? "That current password isn't right. Please try again." : "Please type your current password too, then press Change password again.", "err");
+  }
   const passwordChanged = () => {
     resetPasswordForm();
     say(profileMsg, "Password changed. Your other devices were signed out.", "ok");
   };
 
+  $("show-password-form").addEventListener("click", () => { say(profileMsg, ""); showPasswordForm(true, true); });
+  $("cancel-password").addEventListener("click", () => { resetPasswordForm(); say(profileMsg, ""); $("show-password-form").focus(); });
+
   $("save-password").addEventListener("click", () => busy($("save-password"), async () => {
     if (!checkNewPassword()) return;
+    if (currentPasswordShowing() && !currentPassword()) { say(profileMsg, "Type your current password first.", "err"); $("profile-password-current").focus(); return; }
     say(profileMsg, "");
 
     // already confirmed with a code in this session: just try. Supabase has the last word, and asks for a fresh code if it wants one.
     if (codeDialog.verifiedThisSession()) {
       try {
-        await api("POST", "/auth/password", { password: newPassword(), confirmPassword: newPasswordAgain() });
+        await api("POST", "/auth/password", passwordBody());
         return passwordChanged();
       } catch (e) {
+        if (e.needsCurrentPassword) return askForCurrentPassword(!!currentPassword());
         if (!e.needsCode) return say(profileMsg, e.message, "err");
         codeDialog.clearVerified();
       }
@@ -203,11 +324,12 @@
       // the code and the new password go together. A wrong code keeps the window open for another try; anything else (a password that's
       // too weak, say) closes it, and the reason shows here.
       verify: async code => {
-        try { return await api("POST", "/auth/password", { password: newPassword(), confirmPassword: newPasswordAgain(), code }); }
+        try { return await api("POST", "/auth/password", passwordBody({ code })); }
         catch (e) { if (!e.badCode) e.closeDialog = true; throw e; }
       },
     });
     if (outcome.ok) { codeDialog.markVerified(); return passwordChanged(); }
+    if (outcome.error && outcome.error.needsCurrentPassword) return askForCurrentPassword(!!currentPassword());
     if (outcome.error) return say(profileMsg, outcome.error.message, "err");
     say(profileMsg, "Your password wasn't changed.");
   }));
@@ -231,22 +353,76 @@
   const talkBox = $("ai-talk"), aboutBox = $("ai-about"), aiMsg = $("ai-msg");
   let aiLoaded = false;
 
-  function showGroqStatus(groq) {
-    const hasKey = !!(groq && groq.hasKey), unreadable = !!(groq && groq.unreadable);
-    $("groq-status").textContent = hasKey ? `Using your own key (ending in ${groq.last4}).`
-      : unreadable ? "Your saved key can't be read any more, so the shared key is being used. Please paste your key again."
-      : "Using the shared key.";
-    $("groq-status").classList.toggle("own", hasKey);
-    $("groq-remove").hidden = !(hasKey || unreadable); // an unreadable key can still be removed
+  // ---------- AI: your own AI key (any service the server lists) ----------
+  const providerSel = $("ai-provider"), providerNote = $("ai-provider-note"), baseBox = $("ai-base-url"), modelBox = $("ai-model");
+  const keyBox = $("ai-key"), keyMsg = $("ai-key-msg"), keyStatus = $("ai-key-status"), keyRemove = $("ai-key-remove"), keySteps = $("ai-key-steps");
+  let providerList = [];         // the services GET /settings says are on offer (Groq first)
+  let savedAi = { hasKey: false }; // what is saved for this person: which service, its last 4 characters, model, address (never the key itself)
+  const providerById = id => providerList.find(p => p.id === id) || null;
+
+  function fillProviders(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    providerList = list;
+    const keep = providerSel.value;
+    providerSel.textContent = "";
+    for (const p of list) {
+      const o = document.createElement("option");
+      o.value = p.id; o.textContent = p.name + (p.suggested ? " (suggested)" : "");
+      providerSel.append(o);
+    }
+    providerSel.value = list.some(p => p.id === keep) ? keep : (list.find(p => p.suggested) || list[0]).id;
   }
 
-  function applySettings(s, { fillText } = { fillText: true }) {
+  // the hints under the key boxes for whichever service is chosen
+  function showProvider() {
+    const p = providerById(providerSel.value);
+    if (!p) return;
+    const saved = savedAi.hasKey && savedAi.provider === p.id;
+    keyBox.placeholder = saved ? "Paste a new key to replace the saved one" : (p.keyPlaceholder || "Paste your API key");
+    modelBox.placeholder = p.needsBaseUrl ? "Model name (required)" : p.defaultModel ? `Model name (optional, default ${p.defaultModel})` : "Model name (optional)";
+    baseBox.hidden = !p.needsBaseUrl;
+    providerNote.textContent = p.note || "";
+    keySteps.textContent = "";
+    const step = (...nodes) => { const li = document.createElement("li"); li.append(...nodes); keySteps.append(li); };
+    if (p.keyUrl) {
+      const a = document.createElement("a");
+      a.href = p.keyUrl; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = `${p.short}'s keys page`;
+      step("Open ", a, " and sign in (or create a free account).");
+    } else step("Sign in to your AI service and find the page where it lists your API keys.");
+    step("Create a new key and copy the whole thing.");
+    step("Paste it in the box above and press Save key.");
+  }
+
+  function showKeyStatus(ai) {
+    const hasKey = !!(ai && ai.hasKey), unreadable = !!(ai && ai.unreadable);
+    const p = ai && providerById(ai.provider);
+    keyStatus.textContent = hasKey ? `Using your own ${p ? p.short : "AI"} key (ending in ${ai.last4})${ai.model ? `, model ${ai.model}` : ""}.`
+      : unreadable ? "Your saved key can't be read any more, so the shared key is being used. Please paste your key again."
+      : "Using the shared key.";
+    keyStatus.classList.toggle("own", hasKey);
+    keyRemove.hidden = !(hasKey || unreadable); // an unreadable key can still be removed
+  }
+
+  // puts the saved choice into the boxes (the key box itself is never filled: the key is not sent back)
+  function showSavedAi(ai) {
+    savedAi = ai || { hasKey: false };
+    if ((savedAi.hasKey || savedAi.unreadable) && providerById(savedAi.provider)) providerSel.value = savedAi.provider;
+    const same = savedAi.hasKey && providerSel.value === savedAi.provider;
+    modelBox.value = same ? (savedAi.model || "") : "";
+    baseBox.value = same ? (savedAi.baseUrl || "") : "";
+    keyBox.value = "";
+    showProvider();
+    showKeyStatus(savedAi);
+  }
+
+  function applySettings(s, { fillText = true, syncKey = true } = {}) {
+    fillProviders(s.providers);
     if (fillText) { talkBox.value = s.talkStyle || ""; aboutBox.value = s.aboutMe || ""; }
-    showGroqStatus(s.groq);
+    if (syncKey) showSavedAi(s.ai);
     const off = !s.available;
-    [$("ai-save"), $("groq-save")].forEach(b => { b.disabled = off; });
+    [$("ai-save"), $("ai-key-save")].forEach(b => { b.disabled = off; });
     if (off) say(aiMsg, "Saving preferences isn't set up on this server yet. The site owner needs to run supabase/settings.sql once.", "err");
-    else if (!s.canStoreKey) say($("groq-msg"), "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET.", "err");
+    else if (!s.canStoreKey) say(keyMsg, "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET.", "err");
   }
 
   async function loadAi() {
@@ -263,32 +439,41 @@
     say(aiMsg, "");
     try {
       const s = await api("POST", "/settings/ai", { talkStyle: talkBox.value, aboutMe: aboutBox.value });
-      applySettings(s, { fillText: false });
+      applySettings(s, { fillText: false, syncKey: false });
       say(aiMsg, "Saved. The AI will follow these from your next message.", "ok");
     } catch (e) { say(aiMsg, e.message, "err"); }
   }));
 
-  // ---------- AI: your own Groq key ----------
-  const keyBox = $("groq-key"), keyMsg = $("groq-msg");
-
-  $("groq-save").addEventListener("click", () => busy($("groq-save"), async () => {
+  providerSel.addEventListener("change", () => {
+    const same = savedAi.hasKey && providerSel.value === savedAi.provider;
+    modelBox.value = same ? (savedAi.model || "") : "";
+    baseBox.value = same ? (savedAi.baseUrl || "") : "";
     say(keyMsg, "");
-    const key = keyBox.value.trim();
-    if (!key) return say(keyMsg, "Paste your Groq API key first.", "err");
-    say(keyMsg, "Checking your key with Groq...");
+    showProvider();
+  });
+
+  $("ai-key-save").addEventListener("click", () => busy($("ai-key-save"), async () => {
+    say(keyMsg, "");
+    const p = providerById(providerSel.value);
+    if (!p) return say(keyMsg, "Choose an AI service first.", "err");
+    const key = keyBox.value.trim(), model = modelBox.value.trim(), baseUrl = p.needsBaseUrl ? baseBox.value.trim() : "";
+    // with no key typed, this only changes the model of the key that is already saved (same service, same address)
+    const sameSaved = savedAi.hasKey && savedAi.provider === p.id && (!p.needsBaseUrl || savedAi.baseUrl === baseUrl);
+    if (!key && !sameSaved) return say(keyMsg, `Paste your ${p.needsBaseUrl ? "" : p.short + " "}API key first.`, "err");
+    if (key) say(keyMsg, `Checking your key with ${p.needsBaseUrl ? "your AI service" : p.short}...`);
     try {
-      const s = await api("POST", "/settings/groq-key", { key });
+      const s = await api("POST", "/settings/key", { provider: p.id, key, model, baseUrl });
       keyBox.value = ""; hidePasswords();
       applySettings(s, { fillText: false });
-      say(keyMsg, "Key saved. The AI now uses your own usage limits.", "ok");
+      say(keyMsg, key ? "Key saved. The AI now uses your own usage limits." : "Model saved.", "ok");
     } catch (e) { say(keyMsg, e.message, "err"); }
   }));
 
-  $("groq-remove").addEventListener("click", () => busy($("groq-remove"), async () => {
+  keyRemove.addEventListener("click", () => busy(keyRemove, async () => {
     if (!confirm("Remove your key? The AI will go back to the shared key and its limits.")) return;
     say(keyMsg, "");
     try {
-      const s = await api("DELETE", "/settings/groq-key");
+      const s = await api("DELETE", "/settings/key");
       applySettings(s, { fillText: false });
       say(keyMsg, "Your key was removed. The AI is using the shared key again.", "ok");
     } catch (e) { say(keyMsg, e.message, "err"); }
@@ -351,7 +536,7 @@
   function explainMovedCommand(text) {
     const user = window.addMsg("user", String(text).trim(), null, history.length);
     const box = $("input"); if (box) box.value = "";
-    const ai = window.addMsg("ai", "Those commands moved into **Settings**. Tap your name at the bottom of the sidebar, then open **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own Groq API key.", null, history.length);
+    const ai = window.addMsg("ai", "Those commands moved into **Settings**. Tap your name at the bottom of the sidebar, then open **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own AI API key.", null, history.length);
     const retry = ai && ai.querySelector(".retry-btn"); if (retry) retry.remove();
     return { user, ai };
   }
@@ -359,6 +544,6 @@
   // ---------- reset when the account changes ----------
   window.agent1102Settings = {
     open: openSettings, close: closeSettings, isMovedCommand, explainMovedCommand,
-    forgetLoaded() { aiLoaded = false; talkBox.value = ""; aboutBox.value = ""; keyBox.value = ""; showGroqStatus(null); say(aiMsg, ""); say(keyMsg, ""); },
+    forgetLoaded() { aiLoaded = false; talkBox.value = ""; aboutBox.value = ""; keyBox.value = ""; modelBox.value = ""; baseBox.value = ""; savedAi = { hasKey: false }; showKeyStatus(savedAi); showProvider(); say(aiMsg, ""); say(keyMsg, ""); },
   };
 })();

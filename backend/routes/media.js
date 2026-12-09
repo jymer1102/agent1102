@@ -154,6 +154,50 @@ async function cloudflareEdit(prompt, src) {
   return Buffer.from(b64, "base64");
 }
 
+// --- DOWNLOAD A PICTURE FROM THIS CHAT (GET /download-image?url=...) ---
+// The page is only allowed to talk to this server (its security policy), so it can't fetch a picture straight from the Supabase
+// bucket or Pollinations to save it, and used to fall back to opening that link in a new tab. Now the "Download" button asks
+// here instead: the server fetches the picture and hands the bytes back from this address, so the browser just saves a file.
+// Only the places this chat's pictures live are allowed (never an address of someone's choosing).
+const DOWNLOAD_MAX_BYTES = 15 * 1024 * 1024;
+const POLLINATIONS_HOSTS = ["image.pollinations.ai", "media.pollinations.ai", "gen.pollinations.ai"];
+function isChatImageUrl(u) {
+  if (u.username || u.password) return false;
+  if (u.protocol === "https:" && POLLINATIONS_HOSTS.includes(u.hostname)) return true;
+  // this project's own storage: the exact same origin as SUPABASE_URL (https in production), and only the chat-uploads bucket
+  return u.origin === new URL(process.env.SUPABASE_URL).origin && u.pathname.startsWith("/storage/v1/object/public/chat-uploads/");
+}
+
+app.get("/download-image", needUser, L.imageDownload, async (req, res) => {
+  let u;
+  try { u = new URL(String(req.query.url || "")); } catch (_) { return res.status(400).json({ error: "I couldn't find that image to download." }); }
+  if (!isChatImageUrl(u)) return res.status(400).json({ error: "I can only download images from this chat." });
+  try {
+    // follow a few redirects by hand, so every address on the way is checked too
+    let r;
+    for (let hop = 0; hop < 4; hop++) {
+      r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(60000) });
+      if (r.status >= 300 && r.status < 400 && r.headers.get("location")) {
+        u = new URL(r.headers.get("location"), u);
+        if (!isChatImageUrl(u)) return res.status(400).json({ error: "I can only download images from this chat." });
+        continue;
+      }
+      break;
+    }
+    if (!r.ok) return res.status(502).json({ error: "I couldn't load that image to download it. Try again in a moment." });
+    if (Number(r.headers.get("content-length")) > DOWNLOAD_MAX_BYTES) return res.status(413).json({ error: "That image is too large to download." });
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > DOWNLOAD_MAX_BYTES) return res.status(413).json({ error: "That image is too large to download." });
+    const mime = sniffImageMime(buf);
+    if (!mime) return res.status(415).json({ error: "That file doesn't look like a JPG, PNG or WEBP image." });
+    res.set({ "Content-Type": mime, "Content-Disposition": `attachment; filename="agent1102-image.${MIME_EXT[mime]}"`, "Cache-Control": "private, max-age=300" });
+    res.send(buf);
+  } catch (err) {
+    console.error("Image download failed:", err && err.message ? err.message : err);
+    res.status(502).json({ error: "I couldn't load that image to download it. Try again in a moment." });
+  }
+});
+
 app.post("/edit-image", needUser, L.images, async (req, res) => {
   const { prompt, imageUrl, imageBase64 } = req.body;
   if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "Describe the image you want and try again." });

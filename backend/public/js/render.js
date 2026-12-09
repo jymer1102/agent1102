@@ -416,9 +416,7 @@
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
 
-  // Light theme, except while the background picture is on: charts then sit on the dark picture,
-  // so they use the dark-theme colours (the same rule style.css applies to the reply text).
-  const chartLight = () => document.body.classList.contains("light") && !document.body.classList.contains("bg-on");
+  const chartLight = () => document.body.classList.contains("light");
 
   function themeColors() {
     const light = chartLight();
@@ -682,17 +680,20 @@
       status.appendChild(retry);
     });
 
+    // The page can't fetch the picture from its storage address itself (its security policy only allows this server), so the
+    // server fetches it and sends the bytes back; the browser then saves a file. It never sends the person to the storage link.
     dl.addEventListener("click", async () => {
       try {
-        const r = await fetch(im.currentSrc || im.src, { cache: "force-cache" });
-        if (!r.ok) throw new Error("bad response");
+        const shown = new URL(im.currentSrc || im.src, location.href);
+        shown.searchParams.delete("retry"); // that's only added to make the browser ask again after a failure
+        const r = await fetch(`${BACKEND_URL}/download-image?url=${encodeURIComponent(shown.href)}`, { headers: { "Authorization": `Bearer ${userToken}` } });
+        if (!r.ok) { const data = await r.json().catch(() => ({})); throw new Error(data.error || "bad response"); }
         const blob = await r.blob();
         const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[blob.type] || "jpg";
         downloadFile(`agent1102-image-${timestamp()}.${ext}`, blob);
         flash(dl, "fa-download", "Download", "Saved");
-      } catch (_) {
-        window.open(im.currentSrc || im.src, "_blank", "noopener");
-        toast("Opened the image in a new tab. Right-click or long-press it to save.");
+      } catch (err) {
+        toast(err instanceof TypeError || !err.message || err.message === "bad response" ? "I couldn't download that image. Check your connection and try again." : escapeHtml(err.message));
       }
     });
 
@@ -832,17 +833,22 @@
       if (info.title) title.textContent = info.title;
       if (info.siteName) host.textContent = info.siteName === hostname ? hostname : `${info.siteName} · ${hostname}`;
       if (info.description) desc.textContent = info.description;
-      if (info.image) {
-        // Load through an <img> first so a broken image never leaves an empty box.
+      // Load through an <img> first so a broken image never leaves an empty box. If the site's own picture
+      // can't be loaded, the next one in the list (the built-in banner for known sites) is tried.
+      const pictures = [info.image, info.fallbackImage].filter((src, i, all) => src && all.indexOf(src) === i);
+      const tryPicture = i => {
+        if (i >= pictures.length) return;
         const probe = new Image();
         probe.referrerPolicy = "no-referrer";
         probe.onload = () => {
-          image.style.backgroundImage = `url("${info.image.replace(/"/g, "%22")}")`;
+          image.style.backgroundImage = `url("${pictures[i].replace(/"/g, "%22")}")`;
           card.classList.add("has-image");
           scrollChat();
         };
-        probe.src = info.image;
-      }
+        probe.onerror = () => tryPicture(i + 1);
+        probe.src = pictures[i];
+      };
+      tryPicture(0);
     });
     return card;
   }
@@ -921,6 +927,56 @@
   }
 
     /* ---------------------------------------------------------- */
+  /*  Colour swatches                                            */
+  /*  A hex colour (#4faafe, #0a0a0c, #fff, #4faafe80) gets a    */
+  /*  small square of that colour in front of it, like Claude.   */
+  /*  The colour only ever reaches the page as a validated hex   */
+  /*  value set through the DOM, never as markup.                */
+  /* ---------------------------------------------------------- */
+  const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  // a hex colour inside a sentence: not glued to other characters (so not part of a word, link or "&#123;")
+  const HEX_IN_TEXT = /(^|[^\w&#/.:-])(#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4}))(?![\w-])/gi;
+  const NO_SWATCH_IN = "pre, code, .code-block, .chart-block, .study-block, .mathviz-block, .link-card, .link-cards, .katex, a, button, script, style, textarea, .color-chip";
+
+  function colorSwatch(hex) {
+    const sw = el("span", "color-swatch");
+    sw.style.setProperty("--swatch", hex);
+    sw.setAttribute("aria-hidden", "true");
+    return sw;
+  }
+
+  function addColorSwatches(root) {
+    // inline code that is only a colour: the square sits inside the code pill, before the text
+    root.querySelectorAll("code").forEach(code => {
+      if (code.closest("pre, .code-block") || code.querySelector(".color-swatch")) return;
+      const text = code.textContent.trim();
+      if (HEX_COLOR.test(text)) code.insertBefore(colorSwatch(text), code.firstChild);
+    });
+    // a colour typed in plain text. A 3 or 4 digit one needs a letter in it, so "#123" (a number) isn't taken for a colour.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(node => {
+      const text = node.nodeValue;
+      if (text.indexOf("#") === -1 || !node.parentElement || node.parentElement.closest(NO_SWATCH_IN)) return;
+      let frag = null, last = 0, m;
+      HEX_IN_TEXT.lastIndex = 0;
+      while ((m = HEX_IN_TEXT.exec(text))) {
+        const hex = m[2];
+        if (hex.length <= 5 && !/[a-f]/i.test(hex)) continue;
+        const start = m.index + m[1].length;
+        frag = frag || document.createDocumentFragment();
+        frag.append(text.slice(last, start));
+        const chip = el("span", "color-chip"); // keeps the square and its text on the same line
+        chip.append(colorSwatch(hex), hex);
+        frag.append(chip);
+        last = start + hex.length;
+      }
+      if (frag) { frag.append(text.slice(last)); node.replaceWith(frag); }
+    });
+  }
+
+  /* ---------------------------------------------------------- */
   /*  Markdown -> DOM                                            */
   /* ---------------------------------------------------------- */
   function enhance(root) {
@@ -1011,6 +1067,8 @@
       a.target = "_blank";
       a.rel = "noopener noreferrer";
     });
+
+    addColorSwatches(root);
 
     return pending;
   }
@@ -1616,6 +1674,7 @@
       if (shown) {
         const p = el("div", "msg-text");
         p.textContent = shown;
+        addColorSwatches(p); // a hex colour the person typed gets its little square too
         bubble.appendChild(p);
       }
       if (imgList.length) {
@@ -1742,7 +1801,8 @@
   };
 
   window.addGreeting = function addGreeting() {
-    const name = localStorage.getItem("agent1102_name");
+    // The name the person asked to be called (Settings -> Profile -> Preferred name) comes first; with none set, it is their name.
+    const name = (localStorage.getItem("agent1102_preferred") || "").trim() || localStorage.getItem("agent1102_name");
     const greeting = `Hi${name ? ` ${name}` : ""}! I'm agent1102, your personal AI assistant by jymer1102. How can I help you?`;
     window.addMsg("ai", greeting);
     if (typeof history !== "undefined" && Array.isArray(history)) {
@@ -1781,6 +1841,6 @@
     renderMathText, buildStudyChart,
     normalizeChartSpec, responseToText, chunkText, parseImageRequest, parseImageEditRequest,
     parseAttachedFiles, historyTitle, escapeHtml, mathToSpeech, speakableText, extractMath, fileChipIcon,
-    buildLinkCard, renderDraft, tidyDraft, webImagesText, buildWebImages,
+    buildLinkCard, renderDraft, tidyDraft, webImagesText, buildWebImages, renderInto,
   };
 })();

@@ -2,6 +2,7 @@
 <html>
 
 <head>
+    <base href="/pacman/">
 
     <title>Pac-Man</title>
     <!-- last updated: Sun May 14 21:10:27 PDT 2023 -->
@@ -39,13 +40,15 @@
         }
     </style>
 
+<script src="/js/gamescore.js?v=20261205a"></script>
 <script src="pacman.js"></script>
 
     <style>
       /* same branded cursor as the main app (these pages open in their own tab) */
       @media (any-pointer: fine) {
-        html, body, body * { cursor:url('/images/cursor/custom-j-cursor.png') 2 2, auto; }
-        a, a *, button, button * { cursor:url('/images/cursor/custom-j-cursor-pointer.png') 6 2, pointer; }
+        html, body, body * { cursor:url('/images/cursor/arrow.cur'), default; }
+        a, a *, button, button * { cursor:url('/images/cursor/pointer.cur'), pointer; }
+        button:disabled, button:disabled * { cursor:url('/images/cursor/unavailable.cur'), not-allowed; }
       }
     </style>
 </head>

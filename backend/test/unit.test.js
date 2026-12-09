@@ -205,9 +205,9 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
 
   console.log("security settings");
   const sec = require("../lib/security");
-  const origins = sec.parseOrigins("https://agent1102.onrender.com/x?y=1, https://mine.example , not a url");
+  const origins = sec.parseOrigins("https://agent1102.jymer1102.com/x?y=1, https://mine.example , not a url");
   await t("origins are cleaned up to scheme + host and junk is ignored", () => {
-    assert.deepStrictEqual([...origins], ["https://agent1102.onrender.com", "https://mine.example"]);
+    assert.deepStrictEqual([...origins], ["https://agent1102.jymer1102.com", "https://mine.example"]);
   });
   await t("CORS: our own sites, localhost and no-Origin requests are allowed; other websites are not", async () => {
     const ask = o => new Promise(resolve => sec.corsOptions(origins).origin(o, (e, ok) => resolve(ok)));
@@ -215,7 +215,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(await ask("http://localhost:3000"), true);
     assert.strictEqual(await ask(undefined), true);
     assert.strictEqual(await ask("https://evil.example"), false);
-    assert.strictEqual(await ask("https://agent1102.onrender.com.evil.example"), false);
+    assert.strictEqual(await ask("https://agent1102.jymer1102.com.evil.example"), false);
   });
   await t("the page policy: scripts only from us + jsDelivr, no inline scripts or handlers, no plugins", () => {
     const csp = sec.appCsp(origins);
@@ -224,7 +224,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(!/unsafe-inline|unsafe-eval/.test(dir("script-src")));
     assert.strictEqual(dir("script-src-attr"), "script-src-attr 'none'");
     assert(/object-src 'none'/.test(csp) && /frame-ancestors 'self'/.test(csp) && /base-uri 'self'/.test(csp));
-    assert(/connect-src 'self' https:\/\/agent1102\.onrender\.com https:\/\/mine\.example/.test(csp), dir("connect-src"));
+    assert(/connect-src 'self' https:\/\/agent1102\.jymer1102\.com https:\/\/mine\.example/.test(csp), dir("connect-src"));
   });
   await t("the code-preview page gets its own, looser policy that is still sandboxed", () => {
     assert(/'unsafe-inline'/.test(sec.PREVIEW_CSP) && /sandbox allow-scripts/.test(sec.PREVIEW_CSP));
@@ -342,6 +342,82 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.deepStrictEqual(out.map(i => i.thumb), ["https://a/1.jpg", "https://a/3.jpg", "https://a/4.jpg"]);
     assert.strictEqual(out[1].url, "https://a/3.jpg"); assert.strictEqual(out[1].page, "");
   });
+  console.log("\nsuspensions and emails (lib/suspensions.js, lib/emails.js)");
+  const susLib = require("../lib/suspensions"), emailLib = require("../lib/emails");
+  // a tiny stand-in for supabaseAdmin: one table, with the few calls these libraries make
+  const oneTableAdmin = (rows, { error = null, onCall } = {}) => ({
+    from: () => {
+      const q = { _f: {} };
+      const run = () => ({ data: error ? null : rows.filter(r => Object.entries(q._f).every(([k, v]) => r[k] === v)), error });
+      q.select = () => q; q.eq = (k, v) => { q._f[k] = v; return q; };
+      q.maybeSingle = async () => { if (onCall) onCall(); const r = run(); return { data: r.data && r.data[0] || null, error: r.error }; };
+      q.then = (res, rej) => Promise.resolve(run()).then(res, rej);
+      q.upsert = async row => { rows.splice(0, rows.length, ...rows.filter(r => r.user_id !== row.user_id), row); return { error }; };
+      q.delete = () => { const d = { eq: async (k, v) => { rows.splice(0, rows.length, ...rows.filter(r => r[k] !== v)); return { error }; } }; return d; };
+      return q;
+    },
+  });
+  const inAnHour = () => new Date(Date.now() + 3600e3).toISOString(), anHourAgo = () => new Date(Date.now() - 3600e3).toISOString();
+  await t("a suspension has a status, an end, and a reason; it ends by itself; a ban has no end", () => {
+    const s = susLib.describe({ reason: "  Spam ", until: inAnHour(), permanent: false, created_at: anHourAgo() });
+    assert.deepStrictEqual([s.status, s.reason], ["suspended", "Spam"]); assert(Date.parse(s.until) > Date.now());
+    assert.deepStrictEqual([susLib.describe({ until: null, permanent: true }).status, susLib.describe({ until: null }).until], ["banned", null]);
+    assert.strictEqual(susLib.describe({ until: anHourAgo() }), null, "run out"); assert.strictEqual(susLib.describe({ until: "garbage" }), null); assert.strictEqual(susLib.describe(null), null);
+    assert.strictEqual(susLib.describe({ until: inAnHour(), permanent: true }).status, "banned", "permanent wins");
+  });
+  await t("a ban set in Supabase's own dashboard still counts (no reason); far ahead reads as a ban", () => {
+    assert.strictEqual(susLib.fromSupabaseBan({ banned_until: null }), null); assert.strictEqual(susLib.fromSupabaseBan({ banned_until: anHourAgo() }), null);
+    assert.strictEqual(susLib.fromSupabaseBan({ banned_until: inAnHour() }).status, "suspended");
+    const far = susLib.fromSupabaseBan({ banned_until: new Date(Date.now() + 100 * 365 * 24 * 3600e3).toISOString() });
+    assert.deepStrictEqual([far.status, far.until, far.reason], ["banned", null, ""]);
+  });
+  await t("restriction(): the app's own record first, Supabase's ban otherwise; remembered briefly; set/clear take effect at once", async () => {
+    let lookups = 0; const rows = [{ user_id: "u1", reason: "Rule 1", until: inAnHour(), permanent: false, created_at: anHourAgo() }];
+    const s = susLib.createSuspensions(oneTableAdmin(rows, { onCall: () => lookups++ }), { ttlMs: 60000 });
+    assert.strictEqual((await s.restriction({ id: "u1" })).reason, "Rule 1");
+    await s.restriction({ id: "u1" }); assert.strictEqual(lookups, 1, "asked once, then remembered");
+    assert.strictEqual(await s.restriction({ id: "u2" }), null);
+    assert.strictEqual((await s.restriction({ id: "u2", banned_until: inAnHour() })).reason, "", "Supabase's own ban");
+    assert.strictEqual(await s.restriction(null), null); assert.strictEqual(await s.restriction({}), null);
+    await s.clear("u1"); assert.strictEqual(await s.restriction({ id: "u1" }), null, "lifting forgets what was remembered");
+    const out = await s.set("u1", { hours: 24, permanent: false, reason: "  a\nb  " + "x".repeat(600), by: "admin@x.co" });
+    assert.strictEqual(out.error, null); assert(out.row.reason.length === 500 && out.row.reason.startsWith("a\nb"), "capped at 500");
+    assert((await s.restriction({ id: "u1" })).status === "suspended", "setting it takes effect at once");
+    await s.set("u1", { hours: 0, permanent: true, reason: "", by: "x" });
+    const r = await s.restriction({ id: "u1" }); assert.deepStrictEqual([r.status, r.until, r.reason], ["banned", null, ""]);
+  });
+  await t("if the suspensions table can't be read (outage, or never created), nobody is locked out", async () => {
+    for (const error of [{ message: "connection reset" }, { code: "42P01", message: 'relation "account_suspensions" does not exist' }, { code: "PGRST205", message: "Could not find the table" }]) {
+      const s = susLib.createSuspensions(oneTableAdmin([], { error }), { ttlMs: 10 });
+      assert.strictEqual(await s.restriction({ id: "u1" }), null, JSON.stringify(error));
+      assert.strictEqual((await s.restriction({ id: "u1", banned_until: inAnHour() })).status, "suspended", "Supabase's own ban still applies");
+    }
+    assert(susLib.tableMissing({ code: "42P01" }) && !susLib.tableMissing({ code: "XX000", message: "boom" }) && !susLib.tableMissing(null));
+  });
+  await t("the 'Access revoked' wording: how long, until when, and the reason (or that none was given)", () => {
+    const html = require("fs").readFileSync(require("path").join(__dirname, "..", "public", "js", "revoked.js"), "utf8");
+    // load just the describe() logic: the page script needs a document, so give it a minimal one
+    const els = {}; const get = id => els[id] || (els[id] = { addEventListener() {}, style: {}, dataset: {}, focus() {}, set textContent(v) { this._t = v; }, get textContent() { return this._t; } });
+    const ctx = { window: {}, document: { getElementById: get } };
+    new Function("window", "document", html)(ctx.window, ctx.document);
+    const d = ctx.window.agent1102Revoked.describe;
+    const now = Date.parse("2026-12-08T12:00:00Z");
+    let r = d({ status: "suspended", until: "2026-12-11T12:00:00Z", since: "2026-12-08T12:00:00Z", reason: " Spam " }, now);
+    assert.deepStrictEqual([r.status, r.kind, r.headline, r.reason], ["suspended", "Suspended", "Your account has been suspended.", "Spam"]);
+    assert(/^3 days, until .+ \(3 days left\)$/.test(r.duration), r.duration);
+    r = d({ status: "suspended", until: "2026-12-08T18:00:00Z", reason: "" }, now); assert(/^until .+ \(6 hours left\)$/.test(r.duration), r.duration); assert.strictEqual(r.reason, "No reason was given.");
+    r = d({ status: "banned", until: null, reason: "Harassment" }, now);
+    assert.deepStrictEqual([r.status, r.kind, r.headline, r.duration, r.reason], ["banned", "Banned", "Your account has been banned.", "Permanent. There is no end date.", "Harassment"]);
+    assert.strictEqual(d(null, now).status, "banned", "when nothing is known, the safe wording is the stricter one");
+  });
+  await t("emails: the list shows the main email first, then extras, confirmed or waiting; addresses are compared in lower case", () => {
+    const e = emailLib.createEmails({});
+    assert.deepStrictEqual(e.present([
+      { email: "w@x.co", is_primary: false, verified_at: null, created_at: "2026-01-03" }, { email: "b@x.co", is_primary: false, verified_at: "2026-01-02", created_at: "2026-01-02" }, { email: "a@x.co", is_primary: true, verified_at: "2026-01-01", created_at: "2026-01-01" }]),
+      [{ email: "a@x.co", primary: true, verified: true }, { email: "b@x.co", primary: false, verified: true }, { email: "w@x.co", primary: false, verified: false }]);
+    assert.strictEqual(emailLib.norm("  Sam@X.CO "), "sam@x.co"); assert.deepStrictEqual(e.present(null), []);
+  });
+
   fake.close();
 
   console.log(`\n${passed} passed, ${failed} failed`);

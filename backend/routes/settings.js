@@ -1,33 +1,41 @@
-// Settings -> AI: the person's written preferences and their own Groq API key.
-//   GET    /settings           what's saved (never the key itself: only whether there is one, and its last 4 characters)
-//   POST   /settings/ai        save "how to talk to me" + "what to know about me"
-//   POST   /settings/groq-key  check the key with Groq, then save it (encrypted)
-//   DELETE /settings/groq-key  go back to the shared key
+// Settings -> AI: the person's written preferences and their own AI key (Groq, OpenAI, Claude, Gemini, ...).
+//   GET    /settings        what's saved (never the key itself: only whether there is one, which AI, and its last 4 characters),
+//                           plus the list of AIs the page offers
+//   POST   /settings/ai     save "how to talk to me" + "what to know about me"
+//   POST   /settings/key    check the key with its AI, then save it (encrypted). Leave the key out to only change the model name.
+//   DELETE /settings/key    go back to the shared key
+//   (POST/DELETE /settings/groq-key still work: they are the same thing for a Groq key, kept for pages opened before the update)
 "use strict";
+const providers = require("../lib/providers");
+const { safeFetch } = require("../lib/ssrf");
 
 module.exports = function (ctx) {
   const { app, needUser, userSettings, MSG, fail, L } = ctx;
   const MAX = userSettings.MAX_TEXT;
   const NOT_SET_UP = "Saving settings isn't set up on this server yet. The site owner needs to run supabase/settings.sql once.";
+  const NEEDS_UPDATE = "Using an AI other than Groq isn't set up on this server yet. The site owner needs to run supabase/settings.sql again.";
 
-  // Groq keys look like gsk_ followed by letters and digits
-  const KEY_SHAPE = /^gsk_[A-Za-z0-9_-]{20,200}$/;
-
-  // Asks Groq itself whether the key works (a cheap "list models" request, nothing is generated or billed)
-  async function checkWithGroq(key) {
-    const base = (process.env.GROQ_API_URL || "https://api.groq.com/openai/v1/chat/completions").replace(/\/chat\/completions\/?$/, "");
+  // Asks the AI's own service whether the key works (a cheap "who am I" / "list models" request: nothing is generated or billed).
+  // "unchecked": the service has no such page, so the key will be tried for real the first time it is used.
+  async function checkKey(providerId, baseUrl, key) {
+    const target = providers.checkUrl(providerId, baseUrl);
+    const init = { headers: providers.authHeaders(providerId, key), signal: AbortSignal.timeout(10000) };
     try {
-      const r = await fetch(base + "/models", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
+      const r = providerId === "custom" ? await safeFetch(target, init) : await fetch(target, init);
       if (r.ok) return "ok";
       if (r.status === 401 || r.status === 403) return "rejected";
+      if (r.status === 400 && /api[_ -]?key|authentication|unauthor/i.test(await r.text().catch(() => ""))) return "rejected"; // (Google answers a bad key with a 400)
+      if (r.status === 404 || r.status === 405 || r.status === 501) return "unchecked";
+      console.warn(`Key check for ${providerId} got status ${r.status}`); // (never the key itself)
       return "unavailable";
-    } catch (_) { return "unavailable"; }
+    } catch (e) { console.warn(`Key check for ${providerId} failed: ${e && e.cause && e.cause.code ? e.cause.code : e && e.message}`); return "unavailable"; }
   }
 
   const send = (res, s) => res.json({
-    available: s.available, canStoreKey: s.canStoreKey,
+    available: s.available, canStoreKey: s.canStoreKey, anyProvider: s.anyProvider,
     talkStyle: s.talkStyle, aboutMe: s.aboutMe, maxChars: MAX,
-    groq: { hasKey: s.hasKey, unreadable: !!s.keyUnreadable, last4: s.last4 },
+    providers: providers.catalog(),
+    ai: { provider: s.provider, hasKey: s.hasKey, unreadable: !!s.keyUnreadable, last4: s.last4, model: s.model, baseUrl: s.baseUrl },
   });
 
   app.get("/settings", needUser, async (req, res) => {
@@ -51,31 +59,58 @@ module.exports = function (ctx) {
     send(res, await userSettings.load(req.user.id));
   });
 
-  app.post("/settings/groq-key", needUser, L.settings, async (req, res) => {
-    const key = typeof (req.body || {}).key === "string" ? req.body.key.trim() : "";
-    if (!KEY_SHAPE.test(key)) {
-      return res.status(400).json({ error: "That doesn't look like a Groq API key. They start with gsk_. Copy the whole key from console.groq.com/keys and paste it here." });
-    }
-    const verdict = await checkWithGroq(key);
-    if (verdict === "rejected") return res.status(400).json({ error: "Groq didn't accept that key. Check that you copied all of it and that it hasn't been deleted." });
-    if (verdict !== "ok") return res.status(503).json({ error: "I couldn't check that key with Groq right now. Please try again in a moment." });
-    try {
-      await userSettings.setKey(req.user.id, key);
-    } catch (e) {
-      if (e.notSetUp) return res.status(503).json({ error: NOT_SET_UP });
-      if (e.noSecret) return res.status(503).json({ error: "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET." });
-      return fail(res, 500, MSG.generic, e); // (the key is never part of what's logged)
-    }
-    send(res, await userSettings.load(req.user.id));
-  });
+  // The problems a save can run into, as the answer to send
+  function storeProblem(res, e) {
+    if (e.notSetUp) return res.status(503).json({ error: NOT_SET_UP });
+    if (e.needsUpdate) return res.status(503).json({ error: NEEDS_UPDATE });
+    if (e.noSecret) return res.status(503).json({ error: "Saving a key isn't set up on this server yet. The site owner needs to set KEY_ENCRYPTION_SECRET." });
+    return fail(res, 500, MSG.generic, e); // (the key is never part of what's logged)
+  }
 
-  app.delete("/settings/groq-key", needUser, L.settings, async (req, res) => {
-    try {
-      await userSettings.clearKey(req.user.id);
-    } catch (e) {
-      if (e.notSetUp) return res.status(503).json({ error: NOT_SET_UP });
-      return fail(res, 500, MSG.generic, e);
+  async function saveKey(req, res, forcedProvider) {
+    const body = req.body || {};
+    if (!forcedProvider && body.provider != null && typeof body.provider !== "string") return res.status(400).json({ error: "Choose one of the AI services in the list." });
+    const providerId = forcedProvider || body.provider || "groq";
+    if (!providers.isProvider(providerId)) return res.status(400).json({ error: "Choose one of the AI services in the list." });
+    const p = providers.get(providerId);
+    for (const field of ["key", "model", "baseUrl"]) if (body[field] != null && typeof body[field] !== "string") return res.status(400).json({ error: "Those details don't look right. Please check them and try again." });
+    const key = (body.key || "").trim();
+    const model = (body.model || "").trim();
+    if (model && !providers.looksLikeModel(model)) return res.status(400).json({ error: "That model name doesn't look right. Copy it exactly as your AI service writes it, for example gpt-4o-mini." });
+
+    let baseUrl = "";
+    if (p.needsBaseUrl) {
+      try { baseUrl = providers.parseBaseUrl(body.baseUrl); } catch (e) { return res.status(400).json({ error: e.message }); }
+      if (!model) return res.status(400).json({ error: "Type the model name to use, exactly as your AI service writes it (for example gpt-4o-mini)." });
     }
+
+    // no key typed: this is only allowed to change the model of the key already saved (the same AI at the same address)
+    if (!key) {
+      const now = await userSettings.load(req.user.id);
+      const same = now.hasKey && now.provider === providerId && (!p.needsBaseUrl || now.baseUrl === baseUrl);
+      if (!same) return res.status(400).json({ error: `Paste your ${p.needsBaseUrl ? "" : p.short + " "}API key first.` });
+      try { await userSettings.setModel(req.user.id, model); } catch (e) { return storeProblem(res, e); }
+      return send(res, await userSettings.load(req.user.id));
+    }
+
+    if (!providers.looksLikeKey(key)) return res.status(400).json({ error: `That doesn't look like an API key. Copy the whole key from your ${p.needsBaseUrl ? "AI service" : p.short + " account"} and paste it here, with no spaces.` });
+    const other = providers.otherProviderFor(key, providerId);
+    if (other) return res.status(400).json({ error: `That looks like a ${other.short} key, not a ${p.short} key. Choose "${other.name}" in the list, or paste the right key.` });
+
+    const verdict = await checkKey(providerId, baseUrl, key);
+    if (verdict === "rejected") return res.status(400).json({ error: `${providers.Who(p)} didn't accept that key. Check that you copied all of it and that it hasn't been deleted.` });
+    if (verdict === "unavailable") return res.status(503).json({ error: p.needsBaseUrl ? "I couldn't reach that address to check your key. Check the address and try again." : `I couldn't check that key with ${p.short} right now. Please try again in a moment.` });
+    try { await userSettings.setKey(req.user.id, { provider: providerId, key, model, baseUrl }); } catch (e) { return storeProblem(res, e); }
     send(res, await userSettings.load(req.user.id));
-  });
+  }
+
+  async function removeKey(req, res) {
+    try { await userSettings.clearKey(req.user.id); } catch (e) { return storeProblem(res, e); }
+    send(res, await userSettings.load(req.user.id));
+  }
+
+  app.post("/settings/key", needUser, L.settings, (req, res) => saveKey(req, res));
+  app.delete("/settings/key", needUser, L.settings, removeKey);
+  app.post("/settings/groq-key", needUser, L.settings, (req, res) => saveKey(req, res, "groq"));
+  app.delete("/settings/groq-key", needUser, L.settings, removeKey);
 };

@@ -50,6 +50,7 @@ async function bootApp({ routes = {}, storage = {}, session = {}, light = false,
     "/chats": () => ({ status: 200, json: { chats: [], success: true } }),
     "/title": () => ({ status: 200, json: { title: "Test chat" } }),
     "/easter-eggs": () => ({ status: 200, json: {} }),
+    "/chat-background": () => ({ status: 200, json: { background: null } }), // the account has no chat background
     "/auth/refresh": () => ({ status: 401, json: { error: "no" } }),
   };
   w.fetch = async (url, opts = {}) => {
@@ -59,7 +60,7 @@ async function bootApp({ routes = {}, storage = {}, session = {}, light = false,
     calls.push({ path: p, method: opts.method || "GET", body, headers: opts.headers || {} });
     const handler = routes[p] || defaults[p];
     const r = handler ? await handler(body, opts) : { status: 404, json: { error: "not faked: " + p } };
-    const response = { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: () => null }, json: async () => r.json, text: async () => JSON.stringify(r.json), body: null };
+    const response = { ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: () => null }, json: async () => r.json, text: async () => JSON.stringify(r.json), blob: async () => new w.Blob([r.bytes || ""], { type: r.type || "" }), body: null };
     response.clone = () => response; // (the page's fetchguard.js reads a copy of error answers)
     return response;
   };

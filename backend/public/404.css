@@ -1,0 +1,224 @@
+/* ==========================================================================
+   404 page (404.html). Loads after style.css, so it uses the site's own colours:
+   the blue is --blue at the top of style.css (change it there, not here), and
+   light/dark come from style.css's :root and .light variables.
+   ========================================================================== */
+
+.not-found {
+  /* this page's names for the site's variables */
+  --text-1: var(--text);
+  --text-2: var(--text-muted);
+  --bg-card-from: var(--surface);
+  --bg-card-to: var(--surface2);
+  --accent-soft: color-mix(in srgb, var(--blue) 18%, transparent);
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --gutter: clamp(18px, 2vw + 10px, 40px);
+
+  /* style.css gives the app's body a fixed screen height; this page can grow and scroll instead */
+  height: auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  position: relative;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+html:has(.not-found) { overflow-x: hidden; }
+
+.not-found a { color: inherit; }
+
+.not-found a:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* --------------------------------------------------------------------------
+   Layout: everything is centered on screen
+   -------------------------------------------------------------------------- */
+.error-page {
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(24px, 3vw + 12px, 48px);
+  padding: clamp(40px, 5vw + 20px, 90px) var(--gutter);
+}
+
+/* --------------------------------------------------------------------------
+   Heading
+   -------------------------------------------------------------------------- */
+.error-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: nf-fade-up 0.9s var(--ease) backwards;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--accent-bright);
+  letter-spacing: 0.02em;
+  margin-bottom: 14px;
+}
+
+.eyebrow::before {
+  content: '//';
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.glow-text {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-size: clamp(2rem, 4.5vw, 3rem);
+  margin-bottom: 14px;
+  background: linear-gradient(120deg, var(--text) 0%, var(--text) 45%, var(--accent-bright) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  word-break: break-word;
+}
+
+.subtitle {
+  color: var(--text-2);
+  font-size: 1.05rem;
+}
+
+/* --------------------------------------------------------------------------
+   Card (with cursor-following glow + 3D tilt)
+   -------------------------------------------------------------------------- */
+.error-card {
+  width: 100%;
+  max-width: 500px;
+  text-align: center;
+  background: linear-gradient(160deg, var(--bg-card-from), var(--bg-card-to));
+  border-radius: var(--radius-lg);
+  padding: clamp(30px, 2.8vw + 14px, 52px) clamp(26px, 2.2vw + 14px, 46px);
+  transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
+  will-change: transform;
+  transform-style: preserve-3d;
+  animation: nf-fade-up 0.8s var(--ease) 0.15s backwards;
+}
+
+.error-card h3 {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--accent-bright);
+  margin-bottom: 14px;
+}
+
+.error-card p {
+  color: var(--text-2);
+  line-height: 1.7;
+  font-size: 0.98rem;
+  margin-bottom: 28px;
+}
+
+/* Cursor-following glow + lit border on hover */
+.js-interactive-container {
+  position: relative;
+  overflow: hidden;
+  z-index: 1;
+  border: 1px solid var(--border);
+  transition: border-color 0.35s var(--ease), box-shadow 0.35s var(--ease);
+}
+
+.js-interactive-container::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(600px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 60%);
+  opacity: 0;
+  transition: opacity 0.35s var(--ease);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.js-interactive-container:hover::before,
+.js-interactive-container:active::before,
+.js-interactive-container:focus-within::before {
+  opacity: 1;
+}
+
+.js-interactive-container:hover,
+.js-interactive-container:active,
+.js-interactive-container:focus-within {
+  border-color: var(--border-hover) !important;
+  box-shadow: 0 0 25px var(--accent-glow);
+}
+
+.js-interactive-container > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* --------------------------------------------------------------------------
+   Button (the return link)
+   -------------------------------------------------------------------------- */
+.submit-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  padding: 12px 32px;
+  background: linear-gradient(160deg, var(--bg-card-from), var(--bg-card-to));
+  color: var(--text-1);
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  cursor: var(--cur-pointer, pointer); /* the site's custom pointer cursor */
+  transition: transform 0.35s var(--ease), border-color 0.35s var(--ease), box-shadow 0.35s var(--ease), color 0.35s var(--ease);
+}
+
+.submit-btn:hover {
+  border-color: var(--border-hover);
+  color: var(--accent-bright);
+  box-shadow: 0 16px 40px var(--accent-soft);
+  transform: translateY(-4px);
+}
+
+/* --------------------------------------------------------------------------
+   Entrance animation
+   -------------------------------------------------------------------------- */
+@keyframes nf-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .not-found *,
+  .not-found *::before,
+  .not-found *::after {
+    animation: none !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

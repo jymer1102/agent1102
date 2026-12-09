@@ -12,6 +12,7 @@
   const STAY = "agent1102_stay_signed_in"; // "0" = unticked. Missing or anything else = stay signed in (also covers logins saved before this existed)
   const SEEN = "agent1102_last_seen";
   const TAB = "agent1102_tab_alive";
+  const DEVICE = "agent1102_device";    // this browser's secret for the new-device email check
   const GAP_MS = 3 * 60 * 1000;            // longer than the slowest timer a background tab gets (about a minute)
   const safe = fn => { try { return fn(); } catch (_) { return undefined; } }; // storage can be blocked (private mode, settings)
 
@@ -52,5 +53,19 @@
       touch();
     },
     end,                                   // signing out: removes the saved login
+    // This browser's secret for "new device" email checks (see lib/devices.js on the server). Made once, kept even after signing out,
+    // so a browser the person has confirmed by email isn't asked again. Only the server's record of it (after an emailed code) makes it trusted.
+    deviceToken() {
+      return safe(() => {
+        let t = localStorage.getItem(DEVICE);
+        if (!/^[A-Za-z0-9_-]{32,128}$/.test(t || "")) {
+          const bytes = new Uint8Array(32);
+          (window.crypto || window.msCrypto).getRandomValues(bytes);
+          t = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          localStorage.setItem(DEVICE, t);
+        }
+        return t;
+      }) || "";
+    },
   };
 })();

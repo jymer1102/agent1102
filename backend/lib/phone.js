@@ -36,4 +36,8 @@ function withPlus(stored) {
 // are these two the same number, however each one is written? (compares the digits)
 const samePhone = (a, b) => { const x = String(a || "").replace(/\D/g, ""), y = String(b || "").replace(/\D/g, ""); return !!x && x === y; };
 
-module.exports = { toE164, withPlus, samePhone };
+// Supabase Auth allows a phone number on ONE account only. The app lets several accounts share a number, so when Auth refuses a number
+// because another account already has it, that is not a problem: the number is kept in the profile (which has no such limit).
+const isPhoneTaken = err => !!err && /already|registered|exists|duplicate|taken|in use/i.test(String(err.message || err));
+
+module.exports = { toE164, withPlus, samePhone, isPhoneTaken };

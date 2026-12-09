@@ -16,19 +16,23 @@ const USER = { id: "11111111-1111-4111-8111-111111111111", email: "a@b.c", user_
 // ---------- fake Groq ----------
 const groqCalls = [];
 const TEST_SECRET = "test-only-encryption-secret-0123456789"; // keys are encrypted with a secret of at least 16 characters (KEY_ENCRYPTION_SECRET)
+const groqPaths = [], groqHeads = []; // the address and headers of each call in groqCalls (shows WHICH AI service was asked, and how)
 const groqAuths = []; // the Authorization header of each call in groqCalls, same order: shows WHICH key was used
-const modelsChecks = []; let modelsMode = "ok"; // key checks (GET /models) made when someone saves their own key
+const modelsChecks = [], modelsPaths = []; let modelsMode = "ok"; // key checks (GET /models) made when someone saves their own key
 let groqMode = "normal";
 let quizReply = "{}"; // what the fake AI answers when it is asked to write a quiz (/study)
 const groqServer = http.createServer((req, res) => {
   if (/\/models$/.test(req.url)) { // the "is this key real?" check made when someone saves their own Groq key
-    const key = (req.headers.authorization || "").replace("Bearer ", ""); modelsChecks.push(key);
+    const key = (req.headers.authorization || "").replace("Bearer ", ""); modelsChecks.push(key); modelsPaths.push(req.url);
     if (modelsMode === "down") { res.writeHead(500, { "Content-Type": "application/json" }); return res.end("{}"); }
-    if (key.startsWith("gsk_valid")) { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ data: [] })); }
+    if (/(^|[-_])valid/.test(key)) { // a key made for the tests: gsk_valid..., sk-valid..., and so on
+ res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ data: [] })); }
     res.writeHead(401, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { code: "invalid_api_key", message: "Invalid API Key" } }));
   }
   let raw = ""; req.on("data", d => raw += d); req.on("end", () => {
-    const body = JSON.parse(raw); groqCalls.push(body); groqAuths.push(req.headers.authorization);
+    const body = JSON.parse(raw); groqCalls.push(body); groqAuths.push(req.headers.authorization); groqPaths.push(req.url); groqHeads.push(req.headers);
+    if (/\/p\/[a-z]+\/chat\/completions$/.test(req.url) && /(^|[-_])bad/.test(req.headers.authorization || "")) { res.writeHead(401, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { type: "authentication_error", message: "bad key" } })); }
+    if (/\/p\/openai\/chat\/completions$/.test(req.url) && groqMode === "nomodel") { res.writeHead(404, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { code: "model_not_found", message: "The model does not exist" } })); }
     if (/gsk_revoked/.test(req.headers.authorization || "")) { res.writeHead(401, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { code: "invalid_api_key", message: "Invalid API Key" } })); }
     const sys = (body.messages[0] && body.messages[0].content) || "";
     const last = body.messages[body.messages.length - 1].content;
@@ -74,6 +78,10 @@ const commonsServer = http.createServer((req, res) => {
 let memories = [], adminUpdates = [], memoryTableMissing = false;
 const scoreRows = { trex_highscores: {}, pacman_highscores: {} }; // one row per user, like the real tables
 let deletedUser = false, userDeletes = 0;
+// this browser is already trusted for USER (the new-device email check, lib/devices.js), so the older sign-in tests go straight in
+const DEVICE = "D".repeat(43), OTHER_DEVICE = "E".repeat(43);
+const { hashToken } = require("../lib/devices");
+const seedDevice = (userId, token, lastUsed = new Date()) => deviceRows.push({ id: "seed-" + deviceRows.length, user_id: userId, token_hash: hashToken(userId, token), label: "Test", created_at: new Date().toISOString(), last_used_at: lastUsed.toISOString() });
 const settingsRows = {}; let settingsTableMissing = false; // the user_settings table (supabase/settings.sql)
 const profileWrites = [];
 // Supabase Auth's email features, as the real service answers them. `authCalls` records what reached it and with WHOSE token.
@@ -83,13 +91,20 @@ let tokenMode = "invalid"; // /auth/v1/token: "invalid" (wrong password) | "bann
 let bannedUntil = null, verifyCode = "123456", verifyBanned = false, takenPhone = null, signupExisting = false, chatsMissingColumn = null;
 const chatPatches = [];
 const phoneWrites = []; // phone numbers written to auth.users by the admin API
+const deviceRows = []; let deviceTableMissing = false, otpMode = "ok", signupAutoConfirm = false; // trusted_devices (supabase/devices.sql); /auth/v1/otp answers; whether sign-up signs the new account in at once
 let unconfirmedLogin = false, recoverMode = "ok", reauthCode = "123456", passwordNeedsCode = true, emailChangeAppliesAtOnce = false;
+const bgRows = {}, bgFiles = {}, bgWrites = [], bgPatches = [], bucketCalls = []; // chat backgrounds: the table, the files in the bucket (path -> { type, bytes }), what was written
+let bgTableMissing = false, bgDbError = false, verifyAsOther = false;
+const susRows = {}; // the account_suspensions table: user_id -> row
+const emailRows = {}; // the account_emails table: email -> row
 const sbServer = http.createServer((req, res) => {
-  let raw = ""; req.on("data", d => raw += d); req.on("end", () => {
+  let raw = ""; const chunks = []; req.on("data", d => { raw += d; chunks.push(d); }); req.on("end", () => {
+    const bytes = Buffer.concat(chunks);
     const url = new URL(req.url, "http://x");
     const json = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     const bearer = (req.headers.authorization || "").split(" ")[1];
     if (url.pathname === "/auth/v1/token") {
+      { let tb = {}; try { tb = JSON.parse(raw || "{}"); } catch (_) { /* a refresh */ } authCalls.push({ what: "token", grant: url.searchParams.get("grant_type"), email: tb.email }); }
       if (tokenMode === "banned") return json(403, { code: 403, error_code: "user_banned", msg: "User is banned" });
       if (tokenMode === "ok") return json(200, { access_token: TOKEN, refresh_token: "rt-fresh", expires_in: 3600, token_type: "bearer", user: { ...USER, banned_until: bannedUntil } });
       return unconfirmedLogin ? json(400, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" }) : json(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
@@ -98,10 +113,25 @@ const sbServer = http.createServer((req, res) => {
       const b = JSON.parse(raw || "{}"); authCalls.push({ what: "verify", body: b });
       if (verifyBanned) return json(403, { code: 403, error_code: "user_banned", msg: "User is banned" });
       if (b.token !== verifyCode) return json(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
-      return json(200, { access_token: TOKEN, refresh_token: "rt-from-code", expires_in: 3600, token_type: "bearer", user: { ...USER, email: b.email } });
+      return json(200, { access_token: TOKEN, refresh_token: "rt-from-code", expires_in: 3600, token_type: "bearer", user: { ...USER, ...(verifyAsOther ? { id: "99999999-9999-4999-8999-999999999999" } : {}), email: b.email, banned_until: bannedUntil } });
     }
-    if (url.pathname === "/auth/v1/signup") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "signup", redirect: url.searchParams.get("redirect_to"), body: b }); return json(200, { id: "22222222-2222-4222-8222-222222222222", aud: "authenticated", email: b.email, user_metadata: b.data || {}, identities: signupExisting ? [] : [{}] }); }
+    if (url.pathname === "/auth/v1/signup") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "signup", redirect: url.searchParams.get("redirect_to"), body: b }); return json(200, { id: "22222222-2222-4222-8222-222222222222", aud: "authenticated", email: b.email, user_metadata: b.data || {}, identities: signupExisting ? [] : [{}], ...(signupAutoConfirm ? { access_token: TOKEN, refresh_token: "rt-signup", expires_in: 3600, token_type: "bearer", user: { id: "22222222-2222-4222-8222-222222222222", email: b.email, user_metadata: b.data || {} } } : {}) }); }
     if (url.pathname === "/auth/v1/recover") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "recover", redirect: url.searchParams.get("redirect_to"), body: b }); return recoverMode === "ratelimit" ? json(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "email rate limit exceeded" }) : recoverMode === "error" ? json(500, { msg: "boom" }) : json(200, {}); }
+    if (url.pathname === "/auth/v1/otp") { // "email me a sign-in code" (the new-device check)
+      const b = JSON.parse(raw || "{}"); authCalls.push({ what: "otp", body: b, redirect: url.searchParams.get("redirect_to") });
+      if (otpMode === "ratelimit") return json(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 52 seconds." });
+      if (otpMode === "error") return json(500, { code: 500, msg: "boom" });
+      return json(200, {});
+    }
+    if (url.pathname === "/rest/v1/trusted_devices") {
+      if (deviceTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.trusted_devices' in the schema cache" });
+      const q = k => (url.searchParams.get(k) || "");
+      const rows = () => deviceRows.filter(r => (!q("user_id") || r.user_id === q("user_id").replace("eq.", "")) && (!q("token_hash") || r.token_hash === q("token_hash").replace("eq.", "")) && (!q("id") || (q("id").startsWith("eq.") ? r.id === q("id").slice(3) : q("id").startsWith("in.") ? q("id").slice(4, -1).split(",").includes(r.id) : true)));
+      if (req.method === "GET") return json(200, rows().sort((a, b) => new Date(b.last_used_at) - new Date(a.last_used_at)));
+      if (req.method === "POST") { const b = JSON.parse(raw); const have = deviceRows.find(r => r.user_id === b.user_id && r.token_hash === b.token_hash); if (have) Object.assign(have, b); else deviceRows.push({ id: "d" + (deviceRows.length + 1) + "-" + Math.random().toString(36).slice(2, 7), created_at: new Date().toISOString(), ...b }); res.writeHead(201); return res.end(); }
+      if (req.method === "PATCH") { const b = JSON.parse(raw); rows().forEach(r => Object.assign(r, b)); res.writeHead(204); return res.end(); }
+      if (req.method === "DELETE") { const hit = rows(); for (const r of hit) deviceRows.splice(deviceRows.indexOf(r), 1); res.writeHead(204); return res.end(); }
+    }
     if (url.pathname === "/auth/v1/resend") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "resend", redirect: url.searchParams.get("redirect_to"), body: b }); return json(200, { message_id: "m" }); }
     if (url.pathname === "/auth/v1/reauthenticate") { authCalls.push({ what: "reauthenticate", bearer }); return bearer === TOKEN ? json(200, {}) : json(401, { code: 401, error_code: "bad_jwt", msg: "invalid JWT" }); }
     if (url.pathname === "/auth/v1/user" && req.method === "PUT") { // the person changing their OWN email or password with their OWN token
@@ -152,9 +182,48 @@ const sbServer = http.createServer((req, res) => {
       }, 15);
     }
     if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "GET") return json(200, USER); // getUserById: the server reads the current metadata before changing it
-    if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "PUT") { const b = JSON.parse(raw); if (b.phone) { if (b.phone === takenPhone) return json(422, { code: 422, error_code: "phone_exists", msg: "Phone number already registered by another user" }); phoneWrites.push({ id: url.pathname.split("/").pop(), phone: b.phone }); return json(200, { ...USER, phone: b.phone.replace(/\D/g, "") }); } adminUpdates.push(b); USER.user_metadata = b.user_metadata || USER.user_metadata; return json(200, USER); }
+    if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "PUT") { const b = JSON.parse(raw); if (b.phone) { if (b.phone === takenPhone) return json(422, { code: 422, error_code: "phone_exists", msg: "Phone number already registered by another user" }); phoneWrites.push({ id: url.pathname.split("/").pop(), phone: b.phone }); return json(200, { ...USER, phone: b.phone.replace(/\D/g, "") }); } adminUpdates.push(b); if (b.email) USER.email = b.email; USER.user_metadata = b.user_metadata || USER.user_metadata; return json(200, USER); }
     if (url.pathname === "/auth/v1/admin/users") return json(200, { users: [] });
-    if (url.pathname === "/storage/v1/bucket") return json(200, {});
+    if (url.pathname === "/storage/v1/bucket") { try { bucketCalls.push(JSON.parse(raw)); } catch (_) {} return json(200, {}); }
+    if (url.pathname.startsWith("/storage/v1/object/chat-backgrounds/") && req.method === "POST") { // an upload
+      const key = decodeURIComponent(url.pathname.slice("/storage/v1/object/chat-backgrounds/".length));
+      bgFiles[key] = { type: req.headers["content-type"], bytes }; return json(200, { Key: "chat-backgrounds/" + key });
+    }
+    if (url.pathname === "/storage/v1/object/list/chat-backgrounds" && req.method === "POST") { // what is in a person's folder
+      const prefix = JSON.parse(raw).prefix + "/"; return json(200, Object.keys(bgFiles).filter(k => k.startsWith(prefix)).map(k => ({ name: k.slice(prefix.length) })));
+    }
+    if (url.pathname === "/storage/v1/object/chat-backgrounds" && req.method === "DELETE") { // remove files
+      const gone = JSON.parse(raw).prefixes; gone.forEach(k => delete bgFiles[k]); return json(200, gone.map(name => ({ name })));
+    }
+    if (url.pathname.startsWith("/storage/v1/object/public/chat-uploads/") && req.method === "GET") { // pictures the download button asks for
+      const name = url.pathname.split("/").pop();
+      if (name === "pic.png") { res.writeHead(200, { "Content-Type": "application/octet-stream" }); return res.end(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 7)])); }
+      if (name === "notes.txt") { res.writeHead(200, { "Content-Type": "image/png" }); return res.end("not a picture"); }
+      if (name === "hop.png") { res.writeHead(302, { Location: "https://evil.example/x.png" }); return res.end(); }
+      res.writeHead(404); return res.end();
+    }
+    if (url.pathname === "/rest/v1/account_suspensions") {
+      const uid = (url.searchParams.get("user_id") || "").replace("eq.", "");
+      if (req.method === "GET") return json(200, uid ? (susRows[uid] ? [susRows[uid]] : []) : Object.values(susRows));
+      if (req.method === "POST") { const b = JSON.parse(raw); susRows[b.user_id] = b; res.writeHead(201); return res.end(); }
+      if (req.method === "DELETE") { delete susRows[uid]; res.writeHead(204); return res.end(); }
+    }
+    if (url.pathname === "/rest/v1/account_emails") { // the account's emails (lib/emails.js): eq filters on email / user_id / is_primary
+      const q = k => { const v = url.searchParams.get(k); return v && v.startsWith("eq.") ? v.slice(3) : null; };
+      const match = r => (q("email") === null || r.email === q("email")) && (q("user_id") === null || r.user_id === q("user_id")) && (q("is_primary") === null || String(!!r.is_primary) === q("is_primary"));
+      if (req.method === "GET") return json(200, Object.values(emailRows).filter(match));
+      if (req.method === "POST") { const b = JSON.parse(raw); if (emailRows[b.email]) return json(409, { code: "23505", message: "duplicate key value" }); if (b.is_primary && Object.values(emailRows).some(r => r.user_id === b.user_id && r.is_primary)) return json(409, { code: "23505", message: "duplicate key" }); emailRows[b.email] = { verified_at: null, is_primary: false, created_at: new Date().toISOString(), ...b }; res.writeHead(201); return res.end(); }
+      if (req.method === "PATCH") { const b = JSON.parse(raw); Object.values(emailRows).filter(match).forEach(r => Object.assign(r, b)); res.writeHead(204); return res.end(); }
+      if (req.method === "DELETE") { Object.values(emailRows).filter(match).forEach(r => delete emailRows[r.email]); res.writeHead(204); return res.end(); }
+    }
+    if (url.pathname === "/rest/v1/chat_backgrounds") {
+      if (bgTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.chat_backgrounds' in the schema cache" });
+      const uid = (url.searchParams.get("user_id") || "").replace("eq.", "");
+      if (req.method === "GET") return json(200, bgRows[uid] ? [bgRows[uid]] : []);
+      if (bgDbError) return json(500, { code: "XX000", message: "boom" });
+      if (req.method === "POST") { const b = JSON.parse(raw); bgWrites.push({ body: b, prefer: req.headers.prefer || "", query: url.search }); bgRows[b.user_id] = { ...(bgRows[b.user_id] || {}), ...b }; res.writeHead(201); return res.end(); }
+      if (req.method === "PATCH") { bgPatches.push({ query: url.search, body: JSON.parse(raw) }); res.writeHead(204); return res.end(); }
+    }
     if (url.pathname === "/rest/v1/chats") {
       const match = row => [...url.searchParams].every(([k, v]) => !/^(eq|neq)\./.test(v) || (v.startsWith("eq.") ? String(row[k]) === v.slice(3) : String(row[k]) !== v.slice(4)));
       if (req.method === "PATCH") { chatPatches.push({ query: url.search, body: JSON.parse(raw) }); res.writeHead(204); return res.end(); } // the rename sync
@@ -202,10 +271,11 @@ let passed = 0;
 async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " + name); } catch (e) { console.log("  FAIL " + name + "\n       " + (e && e.message)); process.exitCode = 1; } }
 
 (async () => {
+  seedDevice(USER.id, DEVICE);
   await listen(groqServer, GROQ_PORT); await listen(sbServer, SB_PORT); await listen(commonsServer, COMMONS_PORT);
   const server = spawn("node", ["server.js"], {
     cwd: path.join(__dirname, ".."), stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, AUTH_CACHE_MS: "250", SETTINGS_CACHE_MS: "250", KEY_ENCRYPTION_SECRET: TEST_SECRET, RATE_LIMIT_SCALE: "1000", PORT: APP_PORT, SUPABASE_URL: `http://127.0.0.1:${SB_PORT}`, SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_KEY: "service", GROQ_API_KEY: "k", GROQ_API_URL: `http://127.0.0.1:${GROQ_PORT}/v1/chat/completions`, SITE_URL: `http://127.0.0.1:${APP_PORT}`, TAVILY_API_KEY: "", BRAVE_API_KEY: "", COMMONS_API_URL: `http://127.0.0.1:${COMMONS_PORT}/w/api.php`, MEMORY_EXTRACT_GAP_MS: "400" },
+    env: { ...process.env, AUTH_CACHE_MS: "250", SUSPENSION_CACHE_MS: "100", SETTINGS_CACHE_MS: "250", KEY_ENCRYPTION_SECRET: TEST_SECRET, RATE_LIMIT_SCALE: "1000", PORT: APP_PORT, SUPABASE_URL: `http://127.0.0.1:${SB_PORT}`, SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_KEY: "service", GROQ_API_KEY: "k", GROQ_API_URL: `http://127.0.0.1:${GROQ_PORT}/v1/chat/completions`, AI_TEST_BASE_URL: `http://127.0.0.1:${GROQ_PORT}/p`, SITE_URL: `http://127.0.0.1:${APP_PORT}`, TAVILY_API_KEY: "", BRAVE_API_KEY: "", COMMONS_API_URL: `http://127.0.0.1:${COMMONS_PORT}/w/api.php`, MEMORY_EXTRACT_GAP_MS: "400" },
   });
   let serverLog = ""; server.stdout.on("data", d => serverLog += d); server.stderr.on("data", d => serverLog += d);
   for (let i = 0; i < 50; i++) { try { if ((await call("GET", "/ping")).ok) break; } catch (_) {} await sleep(100); }
@@ -477,6 +547,18 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(!/localStorage|<script>/.test(cb), "no inline script");
     assert((await fetch(BASE + "/js/oauth-callback.js")).status === 200);
   });
+  await t("a missing page shows the 404 page (real 404 status, no inline script, button goes back to the site); other misses stay plain 404s", async () => {
+    const r = await fetch(BASE + "/no/such/page", { headers: { Accept: "text/html,application/xhtml+xml" } });
+    assert.strictEqual(r.status, 404);
+    const html = await r.text();
+    assert(/<h1[^>]*>404<\/h1>/.test(html), "the 404 page");
+    assert(/<a href="https:\/\/agent1102\.jymer1102\.com\/" class="submit-btn">/.test(html), "the button returns to the site");
+    assert(!/<script>/.test(html), "no inline script (the site's policy would block it)");
+    for (const f of ["/404.css", "/js/404.js", "/js/404-theme.js"]) assert.strictEqual((await fetch(BASE + f)).status, 200, f);
+    const other = await fetch(BASE + "/no/such/file.js"); // no "Accept: text/html": scripts, images and API calls
+    assert.strictEqual(other.status, 404);
+    assert(!/<h1/.test(await other.text()), "not the page");
+  });
   await t("CORS: other websites can't read answers; this site and localhost can", async () => {
     const evil = await send("GET", "/ping", { headers: { Origin: "https://evil.example" } });
     assert.strictEqual(evil.headers.get("access-control-allow-origin"), null);
@@ -550,7 +632,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     const r = await send("POST", "/auth/update", { token: TOKEN, body: { name: "  Samantha  " } });
     assert.strictEqual(r.status, 200);
     const u = adminUpdates[adminUpdates.length - 1];
-    assert.deepStrictEqual(u.user_metadata, { name: "Samantha", style: { concise: true } });
+    assert.deepStrictEqual(u.user_metadata, { name: "Samantha", first_name: "Samantha", last_name: "", style: { concise: true } }, "an older page's single name is split so first and last stay in step");
     assert(!("data" in u), "the admin API ignores a field called data");
     for (const body of [{ name: "x".repeat(61) }, { name: 42 }, { email: "not-an-email" }, { email: ["a@b.c"] }, { password: "p".repeat(200) }]) {
       assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body).slice(0, 40));
@@ -611,15 +693,18 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
   });
   await t("signing in as a banned account says so (403 user_banned), not 'wrong password'; an ordinary wrong password is unchanged", async () => {
     tokenMode = "banned";
-    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1" } }); const j = await r.json();
+    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); const j = await r.json();
     assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert(/banned or suspended/.test(j.error) && !/password/i.test(j.error), j.error);
     tokenMode = "invalid";
     const w = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "wrong-one" } }); assert.strictEqual(w.status, 400); assert(!(await w.json()).code);
   });
-  await t("if Supabase lets a banned account sign in anyway, the server still refuses and ends the session", async () => {
+  await t("an account Supabase itself has banned signs in like any other (password, then the emailed code): no session is handed out, and the code leads to the Access revoked page", async () => {
     tokenMode = "ok"; bannedUntil = FUTURE(); const before = authCalls.length;
-    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1" } }); const j = await r.json();
-    assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert(!j.session && !j.access_token);
+    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.needsDeviceVerification, true, JSON.stringify(j)); assert(!j.session && !j.access_token && !j.revoked, "nothing about the ban is said before the code");
+    await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout"), "the session Supabase just made is ended");
+    const v = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login", deviceToken: DEVICE } }); const vj = await v.json();
+    assert.strictEqual(v.status, 200); assert(!vj.session, "still no session"); assert.strictEqual(vj.revoked.status, "suspended"); assert(vj.revoked.until && vj.revoked.reason === "");
     await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout" && c.scope === "global"));
     tokenMode = "invalid"; bannedUntil = null;
   });
@@ -666,6 +751,62 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     }
     assert.strictEqual(phoneWrites.length, 0); assert.strictEqual(lastOf("signup").body.data.phone, undefined);
   });
+  await t("sign-up saves a COMPLETE profile row (name, email, preferred name), also with no phone number", async () => {
+    profileWrites.length = 0; phoneWrites.length = 0;
+    const r = await send("POST", "/auth/signup", { body: { email: "pref@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Robert", preferredName: "  Bobby  " } });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(lastOf("signup").body.data.preferred_name, "Bobby", "the account carries the preferred name (trimmed)");
+    const row = profileWrites.find(w => w.body.email === "pref@x.co");
+    assert(row, "a profile row was written even though no phone was typed");
+    assert.strictEqual(row.body.name, "Robert"); assert.strictEqual(row.body.preferred_name, "Bobby");
+    assert.strictEqual(phoneWrites.length, 0);
+  });
+  await t("a preferred name that is too long is refused at sign-up; a blank one is simply left out", async () => {
+    const before = authCalls.filter(c => c.what === "signup").length;
+    const long = await send("POST", "/auth/signup", { body: { email: "long@x.co", password: "longenough1", confirmPassword: "longenough1", name: "L", preferredName: "x".repeat(41) } });
+    assert.strictEqual(long.status, 400); assert(/preferred name/i.test((await long.json()).error));
+    assert.strictEqual(callsOf("signup").length - before, 0);
+    await send("POST", "/auth/signup", { body: { email: "blank@x.co", password: "longenough1", confirmPassword: "longenough1", name: "B", preferredName: "   " } });
+    assert.strictEqual(lastOf("signup").body.data.preferred_name, undefined);
+  });
+  await t("first and last name: sign-up joins them into `name` and keeps both on the account and in the profile row", async () => {
+    profileWrites.length = 0;
+    const r = await send("POST", "/auth/signup", { body: { email: "fl@x.co", password: "longenough1", confirmPassword: "longenough1", firstName: "  Ada ", lastName: " Lovelace ", name: "ignored" } });
+    assert.strictEqual(r.status, 200);
+    const d = lastOf("signup").body.data;
+    assert.deepStrictEqual([d.name, d.first_name, d.last_name], ["Ada Lovelace", "Ada", "Lovelace"]);
+    const row = profileWrites.find(w => w.body.email === "fl@x.co"); assert(row && row.body.name === "Ada Lovelace");
+  });
+  await t("/auth/update with firstName + lastName saves all three on the account; both are required", async () => {
+    USER.user_metadata = { name: "Sam", style: { concise: true } }; adminUpdates.length = 0;
+    const r = await send("POST", "/auth/update", { token: TOKEN, body: { firstName: " Samantha ", lastName: " Lee " } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(adminUpdates.at(-1).user_metadata, { name: "Samantha Lee", first_name: "Samantha", last_name: "Lee", style: { concise: true } });
+    const j = await r.json(); assert.deepStrictEqual([j.name, j.firstName, j.lastName], ["Samantha Lee", "Samantha", "Lee"]);
+    for (const body of [{ firstName: "Sam" }, { firstName: "Sam", lastName: "  " }, { firstName: "", lastName: "Lee" }, { firstName: "x".repeat(31), lastName: "Lee" }, { firstName: 1, lastName: "Lee" }]) {
+      assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body));
+    }
+    USER.user_metadata = { name: "Sam" };
+  });
+  await t("/auth/update can change only the preferred name (and clear it); the name is left alone", async () => {
+    USER.user_metadata = { name: "Sam", style: { concise: true } }; adminUpdates.length = 0;
+    const r = await send("POST", "/auth/update", { token: TOKEN, body: { preferredName: "  Sammy <b> " } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(adminUpdates[adminUpdates.length - 1].user_metadata, { name: "Sam", style: { concise: true }, preferred_name: "Sammy b" }, "the < > characters are removed, nothing else changes");
+    const cleared = await send("POST", "/auth/update", { token: TOKEN, body: { preferredName: "" } });
+    assert.strictEqual(cleared.status, 200);
+    assert.strictEqual(adminUpdates[adminUpdates.length - 1].user_metadata.preferred_name, "");
+    for (const body of [{ preferredName: 5 }, { preferredName: "x".repeat(41) }, {}]) assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body })).status, 400, JSON.stringify(body));
+    USER.user_metadata = { name: "Sam" };
+  });
+  await t("the AI is told what to call the person, and only when they set one", async () => {
+    USER.user_metadata = { name: "Sam", preferred_name: "Sammy" }; await waitForCache();
+    await send("POST", "/chat", { token: TOKEN, body: { messages: [{ role: "user", content: "hello there" }] } });
+    assert(/<preferred_name>Sammy<\/preferred_name>/.test(sysOf()), "the preferred name is in the prompt");
+    USER.user_metadata = { name: "Sam" }; await waitForCache();
+    await send("POST", "/chat", { token: TOKEN, body: { messages: [{ role: "user", content: "hello again" }] } });
+    assert(!/preferred_name/.test(sysOf()), "no name set: no line about it");
+  });
   await t("signing up with an address that already has an account never touches anyone's phone (Supabase answers with no identities)", async () => {
     phoneWrites.length = 0; signupExisting = true;
     const r = await send("POST", "/auth/signup", { body: { email: "exists@x.co", password: "longenough1", confirmPassword: "longenough1", name: "E", phone: "+1 314 555 0100" } });
@@ -674,16 +815,23 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
   });
   await t("a number another account already has is refused by Supabase: sign-up still works, the number stays in the profile", async () => {
     takenPhone = "+13145550177"; phoneWrites.length = 0; profileWrites.length = 0;
-    const r = await send("POST", "/auth/signup", { body: { email: "dup@x.co", password: "longenough1", confirmPassword: "longenough1", name: "D", phone: "314-555-0177" } });
+    // two different accounts with the same number: neither is told anything is wrong
+    const outcomes = [];
+    for (const email of ["dup@x.co", "dup2@x.co"]) {
+      const r = await send("POST", "/auth/signup", { body: { email, password: "longenough1", confirmPassword: "longenough1", name: "D", phone: "314-555-0177" } });
+      outcomes.push([r.status, await r.json()]);
+    }
     takenPhone = null;
-    assert.strictEqual(r.status, 200); assert.strictEqual(phoneWrites.length, 0);
+    for (const [status, j] of outcomes) { assert.strictEqual(status, 200); assert(!j.error, "no error about the number: " + JSON.stringify(j)); }
+    assert.strictEqual(phoneWrites.length, 0);
+    for (const email of ["dup@x.co", "dup2@x.co"]) assert(profileWrites.some(w => w.body.email === email && w.body.phone === "+13145550177"), email + " keeps the shared number on its profile");
   });
   await t("accounts made before this existed: the number in their sign-up details is copied to auth.users.phone when they next sign in (once)", async () => {
     phoneWrites.length = 0; USER.user_metadata = { name: "Sam", phone: "+1 (555) 010-9999" }; tokenMode = "ok";
-    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1" } }); assert.strictEqual(r.status, 200);
+    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); assert.strictEqual(r.status, 200);
     await sleep(150);
     assert.deepStrictEqual(phoneWrites, [{ id: USER.id, phone: "+15550109999" }]);
-    await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1" } }); await sleep(100);
+    await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); await sleep(100);
     assert.strictEqual(phoneWrites.length, 1, "not retried on every sign-in");
     tokenMode = "invalid"; USER.user_metadata = { name: "Sam" }; adminUpdates.length = 0;
   });
@@ -743,11 +891,132 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     }
     assert.strictEqual(callsOf("verify").length - before, 0);
   });
-  await t("/auth/verify-code: a banned account gets the banned message and its session is ended", async () => {
-    verifyBanned = true; const before = authCalls.length;
+  await t("/auth/verify-code: a banned account (refused by Supabase itself) still gets the banned message, with no session", async () => {
+    verifyBanned = true;
     const r = await send("POST", "/auth/verify-code", { body: { email: "nia@x.co", code: "123456", type: "signup" } }); const j = await r.json();
     verifyBanned = false;
     assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert(!j.session);
+  });
+  console.log("\nsuspensions: sign in normally, then the Access revoked page");
+  await t("a suspended account (kept by the app, with a reason) signs in with its password AND emailed code, even from a trusted browser; only then are the details shown", async () => {
+    tokenMode = "ok"; const until = FUTURE();
+    susRows[USER.id] = { user_id: USER.id, reason: "Spamming other users", until, permanent: false, created_at: new Date(Date.now() - 3600e3).toISOString() };
+    try {
+      await sleep(150);
+      const login = await (await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } })).json();
+      assert.strictEqual(login.needsDeviceVerification, true, JSON.stringify(login)); assert(!login.session && !login.revoked, "the password alone reveals nothing");
+      const wrong = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "000000", type: "login" } }); const wj = await wrong.json();
+      assert(!wrong.ok && !wj.revoked && !wj.session, "a wrong code shows nothing");
+      const v = await (await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login", deviceToken: DEVICE } })).json();
+      assert(!v.session, "no session is handed out");
+      assert.deepStrictEqual([v.revoked.status, v.revoked.reason], ["suspended", "Spamming other users"]);
+      assert.strictEqual(Date.parse(v.revoked.until), Date.parse(until)); assert(v.revoked.since);
+      assert(!("user_id" in v.revoked) && !("created_by" in v.revoked), "only what the page shows");
+      // a ban (no end date)
+      susRows[USER.id] = { user_id: USER.id, reason: null, until: null, permanent: true, created_at: new Date().toISOString() }; await sleep(150);
+      const v2 = await (await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login" } })).json();
+      assert.deepStrictEqual([v2.revoked.status, v2.revoked.until, v2.revoked.reason], ["banned", null, ""]);
+    } finally { delete susRows[USER.id]; tokenMode = "invalid"; await sleep(150); }
+  });
+  await t("a suspended person who is already signed in is turned away on their next request, with the same details; when it runs out (or is lifted) they are let back in", async () => {
+    susRows[USER.id] = { user_id: USER.id, reason: "Rule 3", until: FUTURE(), permanent: false, created_at: new Date().toISOString() };
+    try {
+      await waitForCache();
+      const r = await send("GET", "/auth/session", { token: TOKEN }); const j = await r.json();
+      assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert.deepStrictEqual([j.revoked.status, j.revoked.reason], ["suspended", "Rule 3"]);
+      susRows[USER.id].until = PAST(); await waitForCache();
+      assert.strictEqual((await send("GET", "/auth/session", { token: TOKEN })).status, 200, "a suspension that has run out is ignored");
+      susRows[USER.id].until = FUTURE(); await waitForCache();
+      assert.strictEqual((await send("GET", "/auth/session", { token: TOKEN })).status, 403);
+      delete susRows[USER.id]; await waitForCache();
+      assert.strictEqual((await send("GET", "/auth/session", { token: TOKEN })).status, 200, "lifted");
+    } finally { delete susRows[USER.id]; await waitForCache(); }
+  });
+
+  console.log("\nseveral emails per account");
+  await t("the emails list needs a sign-in and starts with the main email, confirmed", async () => {
+    Object.keys(emailRows).forEach(k => delete emailRows[k]); await waitForCache();
+    assert.strictEqual((await send("GET", "/auth/emails")).status, 401);
+    const j = await (await send("GET", "/auth/emails", { token: TOKEN })).json();
+    assert.deepStrictEqual(j.emails, [{ email: "a@b.c", primary: true, verified: true }]); assert.strictEqual(j.available, true);
+  });
+  await t("adding an email: it waits for confirmation and CAN'T sign in; once confirmed it signs in as the account, and the main email stays the main one", async () => {
+    const add = await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "Work@X.co" } }); assert.strictEqual(add.status, 200);
+    let list = (await (await send("GET", "/auth/emails", { token: TOKEN })).json()).emails;
+    assert.deepStrictEqual(list, [{ email: "a@b.c", primary: true, verified: true }, { email: "work@x.co", primary: false, verified: false }]);
+    tokenMode = "ok";
+    await send("POST", "/auth/login", { body: { email: "work@x.co", password: "longenough1" } });
+    assert.strictEqual(lastOf("token").email, "work@x.co", "an unconfirmed address is used as typed (so it just fails like any unknown address)");
+    // the person opens the link: Supabase changes the account's email to it
+    USER.email = "work@x.co"; USER.new_email = undefined; await waitForCache();
+    const adminBefore = adminUpdates.length;
+    list = (await (await send("GET", "/auth/emails", { token: TOKEN })).json()).emails;
+    assert.deepStrictEqual(list, [{ email: "a@b.c", primary: true, verified: true }, { email: "work@x.co", primary: false, verified: true }]);
+    assert(adminUpdates.slice(adminBefore).some(u => u.email === "a@b.c" && u.email_confirm === true), "the original is put back as the main email");
+    assert.strictEqual(USER.email, "a@b.c");
+    // now it signs in as the account: the password is checked against the main email
+    await send("POST", "/auth/login", { body: { email: "Work@X.co", password: "longenough1" } });
+    assert.strictEqual(lastOf("token").email, "a@b.c"); tokenMode = "invalid";
+    // forgot password and code checks work through it too
+    await send("POST", "/auth/forgot", { body: { email: "work@x.co" } });
+    assert.strictEqual(lastOf("recover").body.email, "a@b.c", "the reset goes to the main email");
+    await send("POST", "/auth/verify-code", { body: { email: "work@x.co", code: "123456", type: "recovery" } });
+    assert.strictEqual(lastOf("verify").body.email, "a@b.c");
+  });
+  await t("an email can't be added twice, or when another account has it; and it can't start a second account", async () => {
+    let r = await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "work@x.co" } });
+    assert.strictEqual(r.status, 400); assert(/already on your account/.test((await r.json()).error));
+    emailRows["theirs@x.co"] = { email: "theirs@x.co", user_id: "99999999-9999-4999-8999-999999999999", verified_at: new Date().toISOString(), is_primary: false, created_at: new Date().toISOString() };
+    r = await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "theirs@x.co" } });
+    assert.strictEqual(r.status, 400); assert(/used by another account/.test((await r.json()).error));
+    const signupsBefore = callsOf("signup").length;
+    const su = await (await send("POST", "/auth/signup", { body: { email: "theirs@x.co", password: "longenough1", name: "Eve Nope", firstName: "Eve", lastName: "Nope" } })).json();
+    assert.strictEqual(su.needsConfirmation, true); assert.strictEqual(callsOf("signup").length, signupsBefore, "Supabase wasn't asked to make another account");
+    delete emailRows["theirs@x.co"];
+  });
+  await t("removing an email: extras can go (and then can't sign in); the main email can't", async () => {
+    let r = await send("DELETE", "/auth/emails", { token: TOKEN, body: { email: "a@b.c" } });
+    assert.strictEqual(r.status, 400); assert(/main email/.test((await r.json()).error));
+    r = await send("DELETE", "/auth/emails", { token: TOKEN, body: { email: "nobody@x.co" } }); assert.strictEqual(r.status, 404);
+    assert.strictEqual((await send("DELETE", "/auth/emails", { body: { email: "work@x.co" } })).status, 401);
+    r = await send("DELETE", "/auth/emails", { token: TOKEN, body: { email: "WORK@x.co" } }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.deepStrictEqual(j.emails, [{ email: "a@b.c", primary: true, verified: true }]);
+    tokenMode = "ok"; await send("POST", "/auth/login", { body: { email: "work@x.co", password: "longenough1" } });
+    assert.strictEqual(lastOf("token").email, "work@x.co", "used as typed again"); tokenMode = "invalid";
+  });
+
+  await t("choosing the main email: a code goes to the CURRENT main email, and only a confirmed extra email can become the main one", async () => {
+    const now = new Date().toISOString(), row = (email, p, v) => ({ email, user_id: USER.id, verified_at: v ? now : null, is_primary: p, created_at: now });
+    Object.keys(emailRows).forEach(k => delete emailRows[k]);
+    Object.assign(emailRows, { "a@b.c": row("a@b.c", true, true), "work@x.co": row("work@x.co", false, true), "wait@x.co": row("wait@x.co", false, false) });
+    await waitForCache();
+    try {
+      assert.strictEqual((await send("POST", "/auth/emails/main/code")).status, 401); assert.strictEqual((await send("POST", "/auth/emails/main", { body: { email: "work@x.co", code: "123456" } })).status, 401);
+      const sent = await send("POST", "/auth/emails/main/code", { token: TOKEN }); const sj = await sent.json();
+      assert.strictEqual(sent.status, 200); assert(!sj.sentTo.includes("a@b.c"), "the address is masked: " + sj.sentTo);
+      assert.strictEqual(lastOf("otp").body.email, "a@b.c", "the code goes to the main email, not the one being promoted");
+      const ask = body => send("POST", "/auth/emails/main", { token: TOKEN, body });
+      for (const [body, re] of [[{ email: "wait@x.co", code: "123456" }, /confirmed email/], [{ email: "nobody@x.co", code: "123456" }, /confirmed email/], [{ email: "a@b.c", code: "123456" }, /already your main/], [{ email: "work@x.co", code: "12" }, /digits/]]) {
+        const r = await ask(body); assert.strictEqual(r.status, 400, JSON.stringify(body)); assert(re.test((await r.json()).error), JSON.stringify(body));
+      }
+      const adminBefore = adminUpdates.length;
+      const wrong = await ask({ email: "work@x.co", code: "000000" }); const wj = await wrong.json();
+      assert.strictEqual(wrong.status, 400); assert.strictEqual(wj.badCode, true); assert(emailRows["a@b.c"].is_primary && adminUpdates.length === adminBefore, "a wrong code changes nothing");
+      verifyAsOther = true; const other = await ask({ email: "work@x.co", code: "123456" }); verifyAsOther = false;
+      assert.strictEqual(other.status, 400, "a code that belongs to someone else's session is no good"); assert(emailRows["a@b.c"].is_primary);
+      const before = authCalls.length;
+      const ok = await ask({ email: "Work@X.co", code: "123456" }); const oj = await ok.json();
+      assert.strictEqual(ok.status, 200, JSON.stringify(oj)); assert.strictEqual(oj.main, "work@x.co");
+      assert.strictEqual(lastOf("verify").body.email, "a@b.c", "the code was checked against the main email it was sent to");
+      assert.deepStrictEqual(oj.emails, [{ email: "work@x.co", primary: true, verified: true }, { email: "a@b.c", primary: false, verified: true }, { email: "wait@x.co", primary: false, verified: false }]);
+      assert(adminUpdates.slice(adminBefore).some(u => u.email === "work@x.co" && u.email_confirm === true), "Supabase's own email is switched, without asking for another confirmation");
+      assert.strictEqual(Object.values(emailRows).filter(r => r.is_primary).length, 1, "exactly one main email");
+      await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout" && c.scope === "local"), "the session the code made is thrown away");
+      // the old main is now an extra that still signs in, as the account (password checked against the NEW main)
+      tokenMode = "ok"; await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1" } });
+      assert.strictEqual(lastOf("token").email, "work@x.co"); tokenMode = "invalid";
+      await send("POST", "/auth/forgot", { body: { email: "a@b.c" } }); assert.strictEqual(lastOf("recover").body.email, "work@x.co", "resets now go to the new main email");
+    } finally { USER.email = "a@b.c"; Object.keys(emailRows).forEach(k => delete emailRows[k]); tokenMode = "invalid"; verifyAsOther = false; await waitForCache(); }
   });
   await t("the password change code is 6 digits too: other lengths are refused before Supabase, a wrong 6-digit code is flagged as a code problem, a weak password is not", async () => {
     const send2 = body => send("POST", "/auth/password", { token: TOKEN, body });
@@ -770,12 +1039,10 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(all.includes("https://linktr.ee/jymer1102"));
     assert(!all.includes("github.io"), "old address is gone");
   });
-  await t("a link card for jymer1102.com shows the site's name and banner (the old address still gets its card in saved chats)", async () => {
+  await t("a link card for jymer1102.com shows the site's name and logo", async () => {
     const get = async u => (await send("GET", "/link-preview?url=" + encodeURIComponent(u), { token: TOKEN })).json();
     const now = await get("https://jymer1102.com/");
-    assert.strictEqual(now.title, "jymer1102"); assert(/jymer1102_horizontal_banner/.test(now.image || "")); assert.strictEqual(now.siteName, "jymer1102.com");
-    const old = await get("https://jymer1102.github.io/jymer1102");
-    assert.strictEqual(old.title, "jymer1102");
+    assert.strictEqual(now.title, "jymer1102"); assert(/jymer1102_logo\.png/.test(now.image || "")); assert.strictEqual(now.siteName, "jymer1102.com");
   });
 
   console.log("\n/quiz: formulas and pictures");
@@ -871,7 +1138,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
   await t("/settings needs a sign-in, starts empty, and never reports a key it doesn't have", async () => {
     assert.strictEqual((await send("GET", "/settings")).status, 401);
     const j = await (await send("GET", "/settings", { token: TOKEN })).json();
-    assert.deepStrictEqual([j.available, j.talkStyle, j.aboutMe, j.groq.hasKey], [true, "", "", false]);
+    assert.deepStrictEqual([j.available, j.talkStyle, j.aboutMe, j.ai.hasKey], [true, "", "", false]);
   });
   await t("preferences save, come back, and are trimmed, capped, and refused when malformed", async () => {
     const r = await send("POST", "/settings/ai", { token: TOKEN, body: { talkStyle: "  Answer like a pirate.\u0000 ", aboutMe: "I'm a nursing student." } });
@@ -892,39 +1159,42 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     await (await chat("tell me a fact")).json();
     assert(!/how_to_talk|about_the_person/.test(sysOf()), "a signed-out visitor never gets someone's preferences");
   });
-  await t("asked about usage limits, the AI is told to suggest Settings -> AI -> own Groq key (different advice if they already have one, or aren't signed in)", async () => {
+  await t("asked about usage limits, the AI is told to suggest Settings -> AI -> an API key of their own, naming no one service (different advice if they already have one, or aren't signed in)", async () => {
     await (await chat("how do I get more usage?", { token: TOKEN })).json();
     let sys = sysOf();
-    assert(/USAGE LIMITS/.test(sys) && /Settings/.test(sys) && /AI page/.test(sys) && /Suggested/.test(sys) && /console\.groq\.com\/keys/.test(sys));
+    const rule = (/USAGE LIMITS[^\n]*/.exec(sys) || [""])[0];
+    assert(/USAGE LIMITS/.test(rule) && /Settings/.test(rule) && /AI page/.test(rule) && /add their own API key/.test(rule), rule);
+    assert(!/groq/i.test(rule), "no one AI service is singled out in the usage-limit advice");
     await (await chat("how do I get more usage?")).json();
     assert(/sign in or create a free account/.test(sysOf()), "signed-out visitors are told to sign in first");
   });
 
-  await t("saving a key: bad shapes never reach Groq; a key Groq rejects, or a Groq outage, saves nothing", async () => {
+  await t("saving a key: bad shapes never reach the AI service; a key it rejects, or an outage there, saves nothing", async () => {
     const before = modelsChecks.length;
     for (const key of ["", "hello", "gsk_short", "gsk_" + "a".repeat(30) + " space", 12345, null]) {
-      assert.strictEqual((await send("POST", "/settings/groq-key", { token: TOKEN, body: { key } })).status, 400, String(key));
+      assert.strictEqual((await send("POST", "/settings/key", { token: TOKEN, body: { provider: "groq", key } })).status, 400, String(key));
     }
-    assert.strictEqual(modelsChecks.length, before, "malformed keys are refused before asking Groq");
-    const rejected = await send("POST", "/settings/groq-key", { token: TOKEN, body: { key: "gsk_" + "n".repeat(40) } });
+    assert.strictEqual(modelsChecks.length, before, "malformed keys are refused before asking the AI service");
+    const rejected = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "groq", key: "gsk_" + "n".repeat(40) } });
     assert.strictEqual(rejected.status, 400); assert(/didn't accept/.test((await rejected.json()).error));
     modelsMode = "down";
-    const down = await send("POST", "/settings/groq-key", { token: TOKEN, body: { key: MYKEY } });
+    const down = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "groq", key: MYKEY } });
     modelsMode = "ok";
     assert.strictEqual(down.status, 503); assert(/couldn't check/.test((await down.json()).error));
-    assert.strictEqual((await (await send("GET", "/settings", { token: TOKEN })).json()).groq.hasKey, false, "nothing was saved");
-    assert.strictEqual((await send("POST", "/settings/groq-key", { body: { key: MYKEY } })).status, 401);
+    assert.strictEqual((await (await send("GET", "/settings", { token: TOKEN })).json()).ai.hasKey, false, "nothing was saved");
+    assert.strictEqual((await send("POST", "/settings/key", { body: { provider: "groq", key: MYKEY } })).status, 401);
   });
   await t("a good key is saved ENCRYPTED, never sent back, and the AI then uses it instead of the shared key (chat, title, and after chats)", async () => {
-    const r = await send("POST", "/settings/groq-key", { token: TOKEN, body: { key: MYKEY } });
+    const r = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "groq", key: MYKEY } });
     assert.strictEqual(r.status, 200);
     const body = await r.text();
     assert(!body.includes(MYKEY) && !body.includes(MYKEY.slice(4, 20)), "the response must not contain the key");
-    const j = JSON.parse(body); assert.deepStrictEqual([j.groq.hasKey, j.groq.last4], [true, "wxyz"]);
+    const j = JSON.parse(body); assert.deepStrictEqual([j.ai.hasKey, j.ai.last4, j.ai.provider], [true, "wxyz", "groq"]);
     const stored = settingsRows[USER.id];
-    assert(stored.groq_key_enc.startsWith("v1."), "stored as an encrypted value");
+    assert(stored.ai_key_enc.startsWith("v1."), "stored as an encrypted value");
+    assert.strictEqual(stored.ai_provider, "groq");
     assert(!JSON.stringify(stored).includes(MYKEY) && !JSON.stringify(stored).includes(MYKEY.slice(4, 20)), "the database never holds the key in plain text");
-    assert.strictEqual(stored.groq_key_last4, "wxyz");
+    assert.strictEqual(stored.ai_key_last4, "wxyz");
     assert(!(await (await send("GET", "/settings", { token: TOKEN })).text()).includes(MYKEY.slice(4, 20)), "GET /settings never includes the key");
     // the AI now uses it
     assert.strictEqual(modelsChecks[modelsChecks.length - 1], MYKEY, "Groq was asked whether the key works");
@@ -938,14 +1208,14 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
   });
   await t("with their own key the system prompt gives the 'your limits are your own' advice", async () => {
     await (await chat("how do I raise my limit?", { token: TOKEN })).json();
-    assert(/already uses their own Groq API key/.test(sysOf()));
+    assert(/already uses their own API key/.test(sysOf()));
   });
   await t("their key being refused later says so plainly (400, not a login error), and does NOT silently fall back to the shared key", async () => {
-    const real = settingsRows[USER.id].groq_key_enc;
+    const real = settingsRows[USER.id].ai_key_enc;
     // swap in a "revoked" key the same way saving would have stored it
     const { createSecretBox } = require("../lib/secrets");
     const revoked = createSecretBox(TEST_SECRET).encrypt("gsk_revoked" + "z".repeat(30), USER.id); // same secret the server was started with
-    settingsRows[USER.id].groq_key_enc = revoked;
+    settingsRows[USER.id].ai_key_enc = revoked;
     await sleep(350); // the test server remembers settings for 250 ms; wait that out
     const n = groqCalls.length;
     const r = await chat("hello", { token: TOKEN });
@@ -953,34 +1223,164 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(r.status, 400, "400: the app treats 401 as 'your login expired'");
     assert(/didn't accept your API key/.test(j.error) && /Settings/.test(j.error), j.error);
     assert.strictEqual(groqCalls.length, n + 1, "one attempt, with their key only: no quiet retry on the shared key");
-    settingsRows[USER.id].groq_key_enc = real;
+    settingsRows[USER.id].ai_key_enc = real;
   });
-  await t("hitting the limit: the shared key's message points to Settings; their own key's message says it's their Groq limit", async () => {
+  await t("hitting the limit: the shared key's message points to Settings (naming no one AI service); their own key's message says it's their Groq limit", async () => {
     await sleep(350); // the previous test restored the good key; let the server's 250 ms settings memory expire
     groqMode = "ratelimit";
     const own = await (await chat("hello", { token: TOKEN })).json();
     const shared = await (await chat("hello")).json();
     groqMode = "normal";
     assert(/Your Groq key has reached its usage limit/.test(own.error) && /1 minute/.test(own.error), own.error);
-    assert(/Settings/.test(shared.error) && /own free Groq API key/.test(shared.error) && /1 minute/.test(shared.error), shared.error);
+    assert(/add an API key in Settings, under AI/.test(shared.error) && !/groq/i.test(shared.error) && /1 minute/.test(shared.error), shared.error);
   });
   await t("removing the key goes back to the shared key", async () => {
-    const r = await send("DELETE", "/settings/groq-key", { token: TOKEN });
-    assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).groq.hasKey, false);
-    assert.strictEqual(settingsRows[USER.id].groq_key_enc, null);
+    const r = await send("DELETE", "/settings/key", { token: TOKEN });
+    assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).ai.hasKey, false);
+    assert.strictEqual(settingsRows[USER.id].ai_key_enc, null);
     await (await chat("hello after removing", { token: TOKEN })).json();
     assert.strictEqual(lastAuth(), "Bearer k");
-    assert.strictEqual((await send("DELETE", "/settings/groq-key")).status, 401);
+    assert.strictEqual((await send("DELETE", "/settings/key")).status, 401);
   });
   await t("a stored key copied onto someone else's row (or made with another secret) is useless: the shared key is used", async () => {
     const { createSecretBox } = require("../lib/secrets");
-    settingsRows[USER.id].groq_key_enc = createSecretBox(TEST_SECRET).encrypt(MYKEY, "some-other-user-id");
-    settingsRows[USER.id].groq_key_last4 = "wxyz";
+    settingsRows[USER.id].ai_key_enc = createSecretBox(TEST_SECRET).encrypt(MYKEY, "some-other-user-id");
+    settingsRows[USER.id].ai_key_last4 = "wxyz";
     await sleep(350);
     await (await chat("hello", { token: TOKEN })).json();
     assert.strictEqual(lastAuth(), "Bearer k");
-    settingsRows[USER.id].groq_key_enc = null;
+    settingsRows[USER.id].ai_key_enc = null;
   });
+  // ===================== keys for any AI service =====================
+  console.log("\nown keys for any AI service");
+  {
+    const OAI = "sk-valid" + "Q1w2E3r4".repeat(4) + "abcd", ANT = "sk-ant-valid" + "Z9y8X7w6".repeat(4) + "efgh";
+    const myAi = async () => (await (await send("GET", "/settings", { token: TOKEN })).json()).ai;
+    const lastHead = () => groqHeads[groqHeads.length - 1], lastBody = () => groqCalls[groqCalls.length - 1], lastPath = () => groqPaths[groqPaths.length - 1];
+    const forget = async () => { await send("DELETE", "/settings/key", { token: TOKEN }); await sleep(300); };
+    await t("GET /settings lists the AI services (Groq first and suggested) and says which one is in use", async () => {
+      await sleep(300); // (the earlier test's row is still in the server's 250 ms memory)
+      const j = await (await send("GET", "/settings", { token: TOKEN })).json();
+      assert.deepStrictEqual(j.providers.map(p => p.id).slice(0, 4), ["groq", "openai", "anthropic", "gemini"]);
+      assert(j.providers.find(p => p.id === "custom"));
+      assert.deepStrictEqual(j.providers.filter(p => p.suggested).map(p => p.id), ["groq"]);
+      assert(!JSON.stringify(j).includes("Bearer"), "nothing secret in the list");
+      assert.deepStrictEqual([j.ai.hasKey, j.ai.provider], [false, ""]);
+    });
+    await t("an OpenAI key: checked with OpenAI, saved encrypted with its provider, and the AI then talks to OpenAI (own model name, OpenAI's token option)", async () => {
+      const r = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: OAI } });
+      assert.strictEqual(r.status, 200);
+      const text = await r.text(); assert(!text.includes(OAI) && !text.includes(OAI.slice(6, 20)), "the key isn't sent back");
+      assert.strictEqual(modelsPaths[modelsPaths.length - 1], "/p/openai/models", "OpenAI's own check address");
+      assert.strictEqual(modelsChecks[modelsChecks.length - 1], OAI);
+      const j = JSON.parse(text); assert.deepStrictEqual([j.ai.hasKey, j.ai.provider, j.ai.last4], [true, "openai", "abcd"]);
+      assert.deepStrictEqual([settingsRows[USER.id].ai_provider, settingsRows[USER.id].ai_key_enc.startsWith("v1."), settingsRows[USER.id].ai_key_last4], ["openai", true, "abcd"]);
+      assert(!JSON.stringify(settingsRows[USER.id]).includes(OAI.slice(6, 20)), "never in plain text");
+      await (await chat("hello through openai", { token: TOKEN })).json();
+      assert.strictEqual(lastPath(), "/p/openai/chat/completions");
+      assert.strictEqual(lastAuth(), `Bearer ${OAI}`);
+      assert.strictEqual(lastBody().model, "gpt-4o-mini", "Groq's model name is replaced by OpenAI's");
+      assert.deepStrictEqual([lastBody().max_tokens, typeof lastBody().max_completion_tokens], [undefined, "number"]);
+      assert.strictEqual(lastBody().reasoning_effort, undefined, "a Groq-only option is not sent to OpenAI");
+      await send("POST", "/title", { token: TOKEN, body: { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }] } });
+      assert.strictEqual(lastPath(), "/p/openai/chat/completions", "titles go to OpenAI too");
+      assert.strictEqual(lastBody().reasoning_effort, undefined);
+      await (await askQuiz(JSON.stringify({ title: "Algebra", questions: [{ id: "q1", question_type: "multiple_choice", prompt: "2+2?", options: [{ id: "a", text: "4" }, { id: "b", text: "5" }], correct_option_id: "a", explanation: "Four." }] }))).json();
+      assert.strictEqual(lastPath(), "/p/openai/chat/completions", "the study routes use it too");
+      assert.strictEqual(lastAuth(), `Bearer ${OAI}`);
+      assert.deepStrictEqual([lastBody().max_tokens, typeof lastBody().max_completion_tokens], [undefined, "number"]);
+      const shared = await (await chat("hello without an account")).json(); void shared;
+      assert.strictEqual(lastAuth(), "Bearer k"); assert(/^\/v1\//.test(lastPath()), "everyone else stays on the shared Groq key");
+    });
+    await t("changing only the model keeps the key; the next answer uses the typed model exactly", async () => {
+      const r = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: "", model: "gpt-4.1" } });
+      assert.strictEqual(r.status, 200);
+      const j = await r.json(); assert.deepStrictEqual([j.ai.hasKey, j.ai.model, j.ai.last4], [true, "gpt-4.1", "abcd"]);
+      await sleep(300);
+      await (await chat("hello again", { token: TOKEN })).json();
+      assert.strictEqual(lastBody().model, "gpt-4.1"); assert.strictEqual(lastAuth(), `Bearer ${OAI}`);
+      const bad = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: "", model: "not a model!" } });
+      assert.strictEqual(bad.status, 400);
+    });
+    await t("a model name can't be changed for an AI that has no saved key (that needs the key)", async () => {
+      const r = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "anthropic", key: "", model: "claude-x" } });
+      assert.strictEqual(r.status, 400); assert(/Paste your Claude API key/.test((await r.json()).error));
+      assert.strictEqual((await myAi()).provider, "openai", "still the OpenAI key");
+    });
+    await t("a Claude key: Claude's address, both sign-in headers, and its own model", async () => {
+      const r = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "anthropic", key: ANT } });
+      assert.strictEqual(r.status, 200); assert.strictEqual(modelsPaths[modelsPaths.length - 1], "/p/anthropic/models");
+      assert.strictEqual(settingsRows[USER.id].ai_model, null, "the old OpenAI model name is not carried over to Claude");
+      await sleep(300);
+      await (await chat("hello claude", { token: TOKEN })).json();
+      assert.strictEqual(lastPath(), "/p/anthropic/chat/completions");
+      assert.deepStrictEqual([lastHead().authorization, lastHead()["x-api-key"], !!lastHead()["anthropic-version"]], [`Bearer ${ANT}`, ANT, true]);
+      assert.strictEqual(lastBody().model, "claude-sonnet-5-5");
+    });
+    await t("a key for the wrong service is noticed before anything is sent; keys the service rejects are refused", async () => {
+      const before = modelsChecks.length;
+      const a = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: "sk-ant-" + "a".repeat(40) } });
+      assert.strictEqual(a.status, 400); assert(/looks like a Claude key/.test((await a.json()).error));
+      const b = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: "gsk_" + "a".repeat(40) } });
+      assert.strictEqual(b.status, 400); assert(/looks like a Groq key/.test((await b.json()).error));
+      assert.strictEqual(modelsChecks.length, before, "refused without asking anyone");
+      const c = await send("POST", "/settings/key", { token: TOKEN, body: { provider: "gemini", key: "AIza" + "n".repeat(35) } });
+      assert.strictEqual(c.status, 400); assert(/Gemini didn't accept that key/.test((await c.json()).error));
+      assert.strictEqual((await send("POST", "/settings/key", { token: TOKEN, body: { provider: "nonsense", key: OAI } })).status, 400, "not a service we know");
+      assert.strictEqual((await send("POST", "/settings/key", { token: TOKEN, body: { provider: ["openai"], key: OAI } })).status, 400);
+      assert.strictEqual((await myAi()).provider, "anthropic", "none of that changed the saved key");
+    });
+    await t("'Other': the model is required and the address must be a public https one; nothing is saved or sent to a private address", async () => {
+      const before = modelsChecks.length, calls = groqCalls.length;
+      const post = body => send("POST", "/settings/key", { token: TOKEN, body: { provider: "custom", key: "k".repeat(30), ...body } });
+      assert(/model name/i.test((await (await post({ baseUrl: "https://api.example.com/v1" })).json()).error), "no model");
+      for (const baseUrl of ["", "http://api.example.com/v1", "https://127.0.0.1:" + GROQ_PORT + "/p/openai", "https://localhost/v1", "https://169.254.169.254/latest", "https://10.1.2.3/v1", "https://u:p@api.example.com/v1"]) {
+        const r = await post({ baseUrl, model: "m" }); assert.strictEqual(r.status, 400, baseUrl);
+      }
+      assert.strictEqual(modelsChecks.length, before); assert.strictEqual(groqCalls.length, calls);
+      assert.strictEqual((await myAi()).provider, "anthropic");
+    });
+    await t("their OpenAI key being refused later says so plainly (400), naming OpenAI, with no quiet retry on the shared key", async () => {
+      const { createSecretBox } = require("../lib/secrets");
+      const real = settingsRows[USER.id].ai_key_enc, was = settingsRows[USER.id].ai_provider;
+      settingsRows[USER.id].ai_provider = "openai";
+      settingsRows[USER.id].ai_key_enc = createSecretBox(TEST_SECRET).encrypt("sk-bad" + "z".repeat(30), USER.id);
+      await sleep(300);
+      const n = groqCalls.length;
+      const r = await chat("hello", { token: TOKEN }); const j = await r.json();
+      assert.strictEqual(r.status, 400); assert(/^OpenAI didn't accept your API key/.test(j.error), j.error);
+      assert.strictEqual(groqCalls.length, n + 1);
+      groqMode = "nomodel";
+      settingsRows[USER.id].ai_key_enc = createSecretBox(TEST_SECRET).encrypt(OAI, USER.id); settingsRows[USER.id].ai_model = "gpt-gone"; await sleep(300);
+      const m = await chat("hello", { token: TOKEN }); const mj = await m.json();
+      groqMode = "normal";
+      assert.strictEqual(m.status, 400); assert(/OpenAI doesn't have the model "gpt-gone"/.test(mj.error) && /Settings/.test(mj.error), mj.error);
+      settingsRows[USER.id].ai_provider = was; settingsRows[USER.id].ai_key_enc = real; settingsRows[USER.id].ai_model = null;
+    });
+    await t("hitting a limit with someone else's service names that service, and the shared one just says to add a key", async () => {
+      await send("POST", "/settings/key", { token: TOKEN, body: { provider: "openai", key: OAI } }); await sleep(300);
+      groqMode = "ratelimit";
+      const own = await (await chat("hello", { token: TOKEN })).json(), shared = await (await chat("hello")).json();
+      groqMode = "normal";
+      assert(/^Your OpenAI key has reached its usage limit/.test(own.error), own.error);
+      assert(/add an API key in Settings, under AI/.test(shared.error) && !/groq|openai/i.test(shared.error), shared.error);
+    });
+    await t("removing the key (any service) goes back to the shared Groq key", async () => {
+      const r = await send("DELETE", "/settings/key", { token: TOKEN });
+      assert.strictEqual(r.status, 200); const j = await r.json(); assert.deepStrictEqual([j.ai.hasKey, j.ai.provider], [false, ""]);
+      assert.deepStrictEqual([settingsRows[USER.id].ai_key_enc, settingsRows[USER.id].ai_provider, settingsRows[USER.id].ai_model], [null, null, null]);
+      await sleep(300); await (await chat("hello after removing", { token: TOKEN })).json();
+      assert.strictEqual(lastAuth(), "Bearer k"); assert(/^\/v1\//.test(lastPath()));
+    });
+    await t("the older Groq-only routes still work for a page opened before the update", async () => {
+      const r = await send("POST", "/settings/groq-key", { token: TOKEN, body: { key: MYKEY } });
+      assert.strictEqual(r.status, 200); assert.deepStrictEqual([(await r.json()).ai.provider, settingsRows[USER.id].ai_provider], ["groq", "groq"]);
+      assert.strictEqual((await send("DELETE", "/settings/groq-key", { token: TOKEN })).status, 200);
+      assert.strictEqual((await myAi()).hasKey, false);
+    });
+    await forget();
+  }
+
   await t("DELETE /auth/avatar removes the picture (and needs a sign-in)", async () => {
     assert.strictEqual((await send("DELETE", "/auth/avatar")).status, 401);
     profileWrites.length = 0;
@@ -1061,15 +1461,16 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     const prof = await (await send("GET", "/profile", { token: TOKEN })).json();
     assert.deepStrictEqual([prof.profile.email, prof.profile.pendingEmail], ["a@b.c", "fresh@x.co"], "the page can show 'waiting for confirmation'");
   });
-  await t("change email: an address already in use gets a plain answer; and if Supabase applies it at once, the page is told", async () => {
+  await t("adding an email: an address already in use gets a plain answer; and if Supabase would add it WITHOUT asking it to confirm, nothing is added and the original is put back", async () => {
     try {
       const taken = await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "taken@x.co" } });
       assert.strictEqual(taken.status, 400); assert(/already exists/.test((await taken.json()).error));
-      emailChangeAppliesAtOnce = true; USER.new_email = undefined; profileWrites.length = 0;
-      const now = await (await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "instant@x.co" } })).json();
-      assert.deepStrictEqual([now.changed, now.email], [true, "instant@x.co"]);
-      await sleep(150); // the saved profile is updated in the background
-      assert(profileWrites.some(w => w.body.email === "instant@x.co"), "the saved profile follows");
+      assert(!emailRows["taken@x.co"], "the reservation was given back");
+      emailChangeAppliesAtOnce = true; USER.new_email = undefined; const adminBefore = adminUpdates.length;
+      const now = await send("POST", "/auth/email/change", { token: TOKEN, body: { email: "instant@x.co" } }); const nj = await now.json();
+      assert.strictEqual(now.status, 503); assert(/confirm/i.test(nj.error) && !nj.changed, JSON.stringify(nj));
+      assert(adminUpdates.slice(adminBefore).some(u => u.email === "a@b.c" && u.email_confirm === true), "the original email was put back");
+      assert.strictEqual(USER.email, "a@b.c"); assert(!emailRows["instant@x.co"], "an address nobody confirmed is not on the account");
     } finally { emailChangeAppliesAtOnce = false; USER.email = "a@b.c"; USER.new_email = undefined; }
   });
   await t("a confirmed email change shows up in /profile, and the saved profile catches up", async () => {
@@ -1137,11 +1538,273 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(r.status, 401); // (the sign-in check refuses it before Supabase is asked)
   });
 
+  // ===================== new-device email check =====================
+  console.log("\nnew-device sign-in check");
+  {
+    const login = (body = {}) => send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", ...body } });
+    const rowsOf = id => deviceRows.filter(r => r.user_id === id);
+    const FRESH = "F".repeat(43);
+    tokenMode = "ok";
+    if (!rowsOf(USER.id).some(r => r.token_hash === hashToken(USER.id, DEVICE))) seedDevice(USER.id, DEVICE); // (the older password-change tests above forgot it, as they should)
+    await t("a browser nobody has confirmed gets NO session: the one Supabase made is ended (just that one) and a code is emailed to the account", async () => {
+      const calls = authCalls.length;
+      const r = await login({ deviceToken: FRESH });
+      const text = await r.text(), j = JSON.parse(text);
+      assert.strictEqual(r.status, 200); assert.deepStrictEqual([j.needsDeviceVerification, j.email], [true, "a@b.c"]);
+      assert(!j.session && !j.user && !text.includes(TOKEN) && !text.includes("rt-fresh"), "no token of any kind reaches the browser");
+      const mine = authCalls.slice(calls);
+      const otp = mine.find(c => c.what === "otp");
+      assert(otp, "a code was requested from Supabase"); assert.deepStrictEqual([otp.body.email, otp.body.create_user], ["a@b.c", false], "for the account's address, and never creating an account");
+      const out = mine.find(c => c.what === "logout"); assert(out && out.scope === "local" && out.bearer === TOKEN, "only the session just made is ended, not the person's other devices");
+    });
+    await t("no device secret at all, a wrong one, or one confirmed for ANOTHER account all ask for a code", async () => {
+      for (const body of [{}, { deviceToken: "short" }, { deviceToken: OTHER_DEVICE }, { deviceToken: 12345 }]) {
+        const j = await (await login(body)).json(); assert.strictEqual(j.needsDeviceVerification, true, JSON.stringify(body));
+      }
+      seedDevice("someone-else", FRESH);
+      assert.strictEqual((await (await login({ deviceToken: FRESH })).json()).needsDeviceVerification, true, "the same secret under another account's name doesn't count");
+      rowsOf("someone-else").forEach(r => deviceRows.splice(deviceRows.indexOf(r), 1));
+    });
+    await t("a confirmed browser signs straight in; a wrong password still fails the same way", async () => {
+      const j = await (await login({ deviceToken: DEVICE })).json();
+      assert(j.session && j.session.access_token === TOKEN && !j.needsDeviceVerification, JSON.stringify(j));
+      tokenMode = "invalid"; const bad = await login({ deviceToken: DEVICE }); tokenMode = "ok";
+      assert.strictEqual(bad.status, 400); assert.strictEqual((await bad.json()).needsDeviceVerification, undefined);
+    });
+    await t("the code: checked as Supabase's email code, signs in, and remembers the browser (only a fingerprint is stored); then that browser needs no code", async () => {
+      const wrong = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "000000", type: "login", deviceToken: FRESH } });
+      assert.strictEqual(wrong.status, 400); assert.strictEqual(rowsOf(USER.id).filter(r => r.token_hash === hashToken(USER.id, FRESH)).length, 0, "a wrong code remembers nothing");
+      const r = await send("POST", "/auth/verify-code", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36" }, body: { email: "a@b.c", code: "123456", type: "login", deviceToken: FRESH } });
+      const j = await r.json(); assert.strictEqual(r.status, 200); assert(j.session && j.session.refresh_token === "rt-from-code");
+      assert.deepStrictEqual([lastCall("verify").body.type, lastCall("verify").body.email], ["email", "a@b.c"], "Supabase's 'email' code type");
+      const mine = rowsOf(USER.id).find(row => row.token_hash === hashToken(USER.id, FRESH));
+      assert(mine, "remembered"); assert.strictEqual(mine.label, "Chrome on Windows");
+      assert(!JSON.stringify(deviceRows).includes(FRESH), "the secret itself is never stored");
+      assert.notStrictEqual(mine.token_hash, hashToken("another-user", FRESH), "and the fingerprint is different for every account");
+      const again = await (await login({ deviceToken: FRESH })).json();
+      assert(again.session && !again.needsDeviceVerification, "no code the second time");
+    });
+    await t("a shared computer ('Stay signed in' unticked): signed in by the code, but the browser isn't remembered", async () => {
+      const SHARED = "H".repeat(43);
+      const r = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login", deviceToken: SHARED, trustDevice: false } });
+      assert.strictEqual(r.status, 200); assert.strictEqual(rowsOf(USER.id).filter(x => x.token_hash === hashToken(USER.id, SHARED)).length, 0);
+      assert.strictEqual((await (await login({ deviceToken: SHARED })).json()).needsDeviceVerification, true, "asked again next time");
+    });
+    await t("a browser not used for 90 days has to confirm again; one used recently is kept fresh", async () => {
+      const OLD = "O".repeat(43), RECENT = "R".repeat(43);
+      seedDevice(USER.id, OLD, new Date(Date.now() - 100 * 24 * 3600 * 1000));
+      seedDevice(USER.id, RECENT, new Date(Date.now() - 2 * 24 * 3600 * 1000));
+      assert.strictEqual((await (await login({ deviceToken: OLD })).json()).needsDeviceVerification, true, "100 days idle");
+      assert(!(await (await login({ deviceToken: RECENT })).json()).needsDeviceVerification, "2 days idle");
+      await sleep(100);
+      const row = rowsOf(USER.id).find(x => x.token_hash === hashToken(USER.id, RECENT));
+      assert(Date.now() - new Date(row.last_used_at).getTime() < 60 * 1000, "its last-used time was refreshed");
+    });
+    await t("if the code email can't be sent, nobody is let in: a busy mail service gives a wait message, a failure a try-again one", async () => {
+      otpMode = "ratelimit"; const a = await login({ deviceToken: FRESH.replace(/F/g, "G") }); const aj = await a.json();
+      otpMode = "error"; const b = await login({ deviceToken: FRESH.replace(/F/g, "G") }); const bj = await b.json();
+      otpMode = "ok";
+      assert.strictEqual(a.status, 429); assert(/wait a minute/.test(aj.error)); assert.strictEqual(b.status, 503); assert(/couldn't email you a code/.test(bj.error));
+      for (const j of [aj, bj]) assert(!j.session && !j.user);
+    });
+    await t("'send a new code' for a sign-in asks Supabase for the sign-in code (not a sign-up email)", async () => {
+      const calls = authCalls.length;
+      const r = await send("POST", "/auth/resend", { body: { email: "a@b.c", type: "login" } });
+      assert.strictEqual(r.status, 200);
+      const mine = authCalls.slice(calls); assert(mine.some(c => c.what === "otp") && !mine.some(c => c.what === "resend"));
+      const plain = authCalls.length; await send("POST", "/auth/resend", { body: { email: "a@b.c" } });
+      assert(authCalls.slice(plain).some(c => c.what === "resend"), "without a type it is still the sign-up email");
+    });
+    await t("changing the password forgets every other browser and keeps the one changing it", async () => {
+      const KEEP = "K".repeat(43);
+      assert(rowsOf(USER.id).length >= 2, "there are several now");
+      seedDevice("someone-else", "S".repeat(43));
+      const r = await send("POST", "/auth/password", { token: TOKEN, body: { password: "brand-new-pass1", code: "123456", deviceToken: KEEP } });
+      assert.strictEqual(r.status, 200);
+      assert.deepStrictEqual(rowsOf(USER.id).map(x => x.token_hash), [hashToken(USER.id, KEEP)], "only the browser that changed it");
+      assert.strictEqual(rowsOf("someone-else").length, 1, "other people's are untouched");
+      rowsOf("someone-else").forEach(x => deviceRows.splice(deviceRows.indexOf(x), 1));
+      assert.strictEqual((await (await login({ deviceToken: FRESH })).json()).needsDeviceVerification, true, "the old browsers must confirm again");
+      seedDevice(USER.id, DEVICE);
+    });
+    await t("sign-up on a project that signs new accounts in at once: still no session until the emailed code is typed", async () => {
+      signupAutoConfirm = true;
+      const calls = authCalls.length;
+      const r = await send("POST", "/auth/signup", { body: { email: "fresh@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Fay", deviceToken: "N".repeat(43) } });
+      signupAutoConfirm = false;
+      const text = await r.text(), j = JSON.parse(text);
+      assert.strictEqual(r.status, 200);
+      assert.deepStrictEqual([j.needsDeviceVerification, j.needsConfirmation, j.verifyType, j.email], [true, true, "login", "fresh@x.co"]);
+      assert(!j.session && !text.includes(TOKEN) && !text.includes("rt-signup"), "no token reaches the browser");
+      const mine = authCalls.slice(calls);
+      assert(mine.some(c => c.what === "otp" && c.body.email === "fresh@x.co"), "a code was emailed");
+      assert(mine.some(c => c.what === "logout" && c.scope === "local"), "the automatic session was ended");
+    });
+    await t("without the setting that signs people in at once, sign-up is unchanged (the confirmation email flow)", async () => {
+      const r = await send("POST", "/auth/signup", { body: { email: "plain@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Pat" } });
+      const j = await r.json(); assert.deepStrictEqual([j.needsConfirmation, j.session, j.needsDeviceVerification], [true, null, undefined]);
+    });
+    await t("a code that proved the mailbox from a SIGN-UP or reset email also remembers the browser", async () => {
+      const B = "B".repeat(43);
+      for (const type of ["signup", "recovery"]) {
+        const x = type[0].repeat(43);
+        const r = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type, deviceToken: x } });
+        assert.strictEqual(r.status, 200, type); assert(rowsOf(USER.id).some(row => row.token_hash === hashToken(USER.id, x)), type);
+      }
+      void B;
+    });
+    await t("if supabase/devices.sql was never run, sign-in works as before (the check is off) instead of locking everyone out", async () => {
+      deviceTableMissing = true;
+      const j = await (await login({ deviceToken: "M".repeat(43) })).json();
+      deviceTableMissing = false;
+      assert(j.session && !j.needsDeviceVerification);
+    });
+    tokenMode = "invalid";
+  }
+
+  // ---------- downloading a picture (GET /download-image) ----------
+  await t("Download hands back a picture from this chat's storage as a file, so the browser never has to go to the storage link", async () => {
+    const own = `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-uploads`;
+    const get = (u, token = TOKEN) => fetch(BASE + "/download-image?url=" + encodeURIComponent(u), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    assert.strictEqual((await get(`${own}/pic.png`, null)).status, 401, "needs a sign-in");
+    const ok = await get(`${own}/pic.png`);
+    assert.strictEqual(ok.status, 200); assert.strictEqual(ok.headers.get("content-type"), "image/png", "type comes from the bytes, not the storage's say-so");
+    assert(/^attachment; filename="agent1102-image\.png"$/.test(ok.headers.get("content-disposition")), ok.headers.get("content-disposition"));
+    assert.deepStrictEqual([...Buffer.from(await ok.arrayBuffer()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    for (const bad of ["", "not a url", "https://evil.example/x.png", "http://image.pollinations.ai/p/x", `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/avatars/pic.png`, `http://u:p@127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-uploads/pic.png`, `http://127.0.0.1:1/storage/v1/object/public/chat-uploads/pic.png`]) {
+      const r = await get(bad); assert.strictEqual(r.status, 400, JSON.stringify(bad)); assert(/image|download/i.test((await r.json()).error));
+    }
+    assert.strictEqual((await get(`${own}/hop.png`)).status, 400, "a redirect to anywhere else is refused too");
+    assert.strictEqual((await get(`${own}/notes.txt`)).status, 415, "only real pictures");
+    assert.strictEqual((await get(`${own}/missing.png`)).status, 502);
+  });
+
+  // ---------- chat backgrounds (routes/chatbackground.js) ----------
+  const FIXTURES = path.join(__dirname, "fixtures");
+  const fs = require("fs");
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]);
+  const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 2)]);
+  const GIF = Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(40, 3)]);
+  const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([40, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.alloc(40, 4)]);
+  const BMP = (() => { const b = Buffer.alloc(60); b.write("BM"); b.writeUInt32LE(40, 14); return b; })();
+  const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypavif"), Buffer.alloc(4), Buffer.from("avifmif1"), Buffer.alloc(20)]);
+  const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#4faafe"/></svg>');
+  const postBg = (bytes, { type = "image/png", token = TOKEN } = {}) => fetch(BASE + "/chat-background", { method: "POST", headers: { "Content-Type": type, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: bytes });
+  const filesOf = () => Object.keys(bgFiles).filter(k => k.startsWith(USER.id + "/"));
+  const clearBg = () => { Object.keys(bgFiles).forEach(k => delete bgFiles[k]); Object.keys(bgRows).forEach(k => delete bgRows[k]); bgWrites.length = 0; bgPatches.length = 0; profileWrites.length = 0; };
+
+  await t("the chat-backgrounds bucket is made at start-up: public, size-limited, and only for pictures", async () => {
+    const b = bucketCalls.find(c => c.id === "chat-backgrounds" || c.name === "chat-backgrounds");
+    assert(b, "bucket requested: " + JSON.stringify(bucketCalls)); assert.strictEqual(b.public, true);
+    assert.strictEqual(b.file_size_limit, 15 * 1024 * 1024);
+    assert.deepStrictEqual([...b.allowed_mime_types].sort(), ["image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/webp"]);
+  });
+  await t("a picture is saved in the bucket and a chat_backgrounds row says whose it is (user id, username, link); the link also goes on the profile", async () => {
+    clearBg();
+    const r = await postBg(PNG); const j = await r.json();
+    assert.strictEqual(r.status, 200, JSON.stringify(j));
+    const [key] = filesOf(); assert(/^[0-9a-f-]{36}\/background-\d+\.png$/.test(key), key);
+    assert.strictEqual(bgFiles[key].type, "image/png"); assert(bgFiles[key].bytes.equals(PNG), "stored exactly as sent");
+    const link = `http://127.0.0.1:${SB_PORT}/storage/v1/object/public/chat-backgrounds/${key}`;
+    assert.strictEqual(j.background.image_url, link); assert.strictEqual(j.background.content_type, "image/png");
+    assert.strictEqual(bgWrites.length, 1); const row = bgWrites[0].body;
+    assert.deepStrictEqual([row.user_id, row.username, row.image_url, row.content_type], [USER.id, "Sam", link, "image/png"]);
+    assert(/merge-duplicates/.test(bgWrites[0].prefer) && /on_conflict=user_id/.test(bgWrites[0].query), "one row per person: saving again replaces it");
+    const onProfile = profileWrites.find(w => w.body.chat_background_url);
+    assert(onProfile && onProfile.body.chat_background_url === link && onProfile.body.id === USER.id, "the link is on the profiles row too: " + JSON.stringify(profileWrites));
+  });
+  await t("GET /chat-background gives the saved background back (and needs a sign-in)", async () => {
+    assert.strictEqual((await send("GET", "/chat-background")).status, 401);
+    const j = await (await send("GET", "/chat-background", { token: TOKEN })).json();
+    assert.strictEqual(j.background.image_url, bgRows[USER.id].image_url); assert.strictEqual(j.background.content_type, "image/png");
+    delete bgRows[USER.id];
+    assert.deepStrictEqual(await (await send("GET", "/chat-background", { token: TOKEN })).json(), { background: null });
+  });
+  await t("JPG, GIF (animated too), WEBP, SVG, AVIF and BMP are all kept as they are; choosing another replaces the old file", async () => {
+    for (const [bytes, type, ext] of [[JPG, "image/jpeg", "jpg"], [GIF, "image/gif", "gif"], [WEBP, "image/webp", "webp"], [SVG, "image/svg+xml", "svg"], [AVIF, "image/avif", "avif"], [BMP, "image/bmp", "bmp"]]) {
+      const r = await postBg(bytes, { type }); assert.strictEqual(r.status, 200, ext + ": " + JSON.stringify(await r.clone().json()));
+      await sleep(30); // the cleanup of the previous file runs just after the answer
+      const keys = filesOf(); assert.strictEqual(keys.length, 1, ext + " replaced the last one: " + keys); assert(keys[0].endsWith("." + ext), keys[0]);
+      assert.strictEqual(bgFiles[keys[0]].type, type); assert(bgFiles[keys[0]].bytes.equals(bytes), ext + " stored untouched");
+      assert.strictEqual(bgRows[USER.id].content_type, type);
+    }
+    assert.strictEqual(Object.keys(bgRows).length, 1, "still one row for this person");
+  });
+  await t("the server goes by what a file really is, not by what the browser says: a PNG sent as image/jpeg is still a PNG", async () => {
+    clearBg(); const r = await postBg(PNG, { type: "image/jpeg" }); assert.strictEqual(r.status, 200);
+    assert(filesOf()[0].endsWith(".png") && bgFiles[filesOf()[0]].type === "image/png");
+  });
+  await t("a HEIC photo (iPhone) is turned into a JPEG, so every browser can show it; a broken one is refused with a plain message", async () => {
+    clearBg();
+    const heic = fs.readFileSync(path.join(FIXTURES, "sample.heic"));
+    for (const type of ["image/heic", "image/heif"]) {
+      clearBg(); const r = await postBg(heic, { type }); const j = await r.json();
+      assert.strictEqual(r.status, 200, type + " " + JSON.stringify(j)); assert.strictEqual(j.background.content_type, "image/jpeg");
+      const [key] = filesOf(); assert(key.endsWith(".jpg"), key); assert.strictEqual(bgFiles[key].type, "image/jpeg");
+      assert.deepStrictEqual([...bgFiles[key].bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], "real JPEG bytes");
+    }
+    clearBg();
+    const broken = Buffer.concat([heic.subarray(0, 40), Buffer.alloc(60, 9)]);
+    const r = await postBg(broken, { type: "image/heic" }); const j = await r.json();
+    assert.strictEqual(r.status, 422); assert(/couldn't read that HEIC/.test(j.error) && !/heif|libheif|decode/i.test(j.error.replace("HEIC", "")), j.error);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("things that aren't pictures are refused and nothing is stored: text, an empty file, the wrong kind of request", async () => {
+    clearBg();
+    for (const [bytes, type] of [[Buffer.from("hello, this is not a picture"), "image/png"], [Buffer.from("<html><body>hi</body></html>"), "image/png"], [Buffer.alloc(0), "image/png"], [Buffer.from("MZ\x90\x00 an exe"), "image/gif"]]) {
+      const r = await postBg(bytes, { type }); assert.strictEqual(r.status, 400, type + " " + bytes.length); assert(/picture|can't use that file/i.test((await r.json()).error));
+    }
+    const asJson = await fetch(BASE + "/chat-background", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ image: "x" }) });
+    assert.strictEqual(asJson.status, 400);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("an SVG that can run code is refused (scripts, event handlers, script links, embedded pages); a plain one with a style is fine", async () => {
+    clearBg();
+    const bad = [
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><iframe src="https://evil.example"/></foreignObject></svg>',
+      '<!DOCTYPE svg [<!ENTITY x "boom">]><svg xmlns="http://www.w3.org/2000/svg"><text>&x;</text></svg>',
+    ];
+    for (const svg of bad) { const r = await postBg(Buffer.from(svg), { type: "image/svg+xml" }); assert.strictEqual(r.status, 400, svg.slice(0, 50)); assert(/SVG can't be used/.test((await r.json()).error)); }
+    assert.strictEqual(filesOf().length, 0);
+    const fine = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><style>rect{fill:#4faafe}</style><rect width="4" height="4"/></svg>';
+    assert.strictEqual((await postBg(Buffer.from(fine), { type: "image/svg+xml" })).status, 200);
+  });
+  await t("it needs a sign-in (checked before the picture is read), and a picture over 15 MB is refused with a clear message", async () => {
+    clearBg();
+    assert.strictEqual((await postBg(PNG, { token: null })).status, 401);
+    assert.strictEqual((await postBg(PNG, { token: FORGED })).status, 401, "a forged sign-in is not believed");
+    const r = await postBg(Buffer.concat([PNG, Buffer.alloc(16 * 1024 * 1024)])); const j = await r.json();
+    assert.strictEqual(r.status, 413); assert(/too big.*15 MB/.test(j.error), j.error);
+    assert.strictEqual(filesOf().length, 0); assert.strictEqual(bgWrites.length, 0);
+  });
+  await t("if the row can't be saved the picture isn't left behind: a failure says try again, a missing table says what the site owner must run", async () => {
+    clearBg(); bgDbError = true;
+    let r = await postBg(PNG); assert.strictEqual(r.status, 500); assert(!/boom|XX000/.test((await r.json()).error), "no internal wording");
+    assert.strictEqual(filesOf().length, 0, "the uploaded file was removed again");
+    bgDbError = false; bgTableMissing = true;
+    r = await postBg(PNG); const j = await r.json(); assert.strictEqual(r.status, 503); assert(/supabase\/schema\.sql/.test(j.error), j.error);
+    assert.strictEqual(filesOf().length, 0);
+    assert.deepStrictEqual(await (await send("GET", "/chat-background", { token: TOKEN })).json(), { background: null }, "opening the page still works");
+    bgTableMissing = false;
+  });
+  await t("changing your name keeps the username on the chat background in step", async () => {
+    clearBg(); USER.user_metadata = { name: "Sam" };
+    assert.strictEqual((await postBg(PNG)).status, 200);
+    assert.strictEqual((await send("POST", "/auth/update", { token: TOKEN, body: { name: "Samantha" } })).status, 200);
+    const patch = bgPatches.find(p => p.body.username === "Samantha");
+    assert(patch && new RegExp("user_id=eq\\." + USER.id).test(patch.query), JSON.stringify(bgPatches));
+    USER.user_metadata = { name: "Sam" };
+  });
+
   await t("deleting an account removes it in one step, and its sign-in stops working at once", async () => {
     assert.strictEqual((await send("GET", "/prefs", { token: TOKEN })).status, 200, "signed in, and now cached");
     const r = await send("DELETE", "/auth/delete", { token: TOKEN });
     assert.strictEqual(r.status, 200);
     assert.strictEqual(userDeletes, 1, "one deleteUser call (the tables cascade), not a pile of manual deletes first");
+    assert.strictEqual(filesOf().length, 0, "the chat background's file is removed from Storage too (the cascade doesn't reach it)");
     assert.strictEqual((await send("GET", "/prefs", { token: TOKEN })).status, 401, "a remembered sign-in must not outlive the account");
     deletedUser = false;
   });

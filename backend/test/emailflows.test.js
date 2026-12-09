@@ -10,6 +10,8 @@ const { bootApp } = require("./app-harness");
 
 let passed = 0, failed = 0;
 async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " + name); } catch (e) { failed++; console.log("  FAIL " + name + "\n       " + (e && e.message)); } }
+// the sign-in steps also carry this browser's device fields (checked by their own tests below); the older tests compare everything else
+const noDev = ({ deviceToken, trustDevice, ...rest }) => rest;
 async function withApp(opts, fn) {
   const app = await bootApp(opts);
   try { app.w.confirm = () => true; await fn(app); assert.deepStrictEqual(app.errors.map(e => String(e && e.message || e)), [], "the page reported script errors"); }
@@ -40,28 +42,34 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     assert.strictEqual(txt(app.$("#auth-submit")), "Sign In");
     assert(shown(app.$("#auth-social")) && shown(app.$("#auth-stay-label")));
   }));
-  await t("sign-up adds name, phone and confirm-password; going back to sign-in removes them", () => withApp(signedOut(), async app => {
+  await t("sign-up adds first and last name, phone and confirm-password; going back to sign-in removes them", () => withApp(signedOut(), async app => {
     app.$("#auth-toggle").click();
-    assert(shown(app.$("#auth-name")) && shown(app.$("#auth-phone")) && shown(app.$("#auth-confirm-wrap")));
+    assert(shown(app.$("#auth-name-row")) && shown(app.$("#auth-first")) && shown(app.$("#auth-last")) && shown(app.$("#auth-phone")) && shown(app.$("#auth-confirm-wrap")));
     assert(!shown(app.$("#auth-forgot")), "no 'Forgot password?' while creating an account");
     assert.strictEqual(txt(app.$("#auth-submit")), "Sign Up"); assert.strictEqual(app.$("#auth-password").autocomplete, "new-password");
     app.$("#auth-toggle").click();
-    assert(!shown(app.$("#auth-name")) && !shown(app.$("#auth-confirm-wrap")) && shown(app.$("#auth-forgot")));
+    assert(!shown(app.$("#auth-name-row")) && !shown(app.$("#auth-confirm-wrap")) && shown(app.$("#auth-forgot")));
     assert.strictEqual(app.$("#auth-password").autocomplete, "current-password");
   }));
   await t("sign-up: the two passwords must match; nothing is sent until they do, and the request carries the confirmation", () => withApp(signedOut({ routes: { "/auth/signup": b => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
-    fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1");
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1");
     app.$("#auth-submit").click(); await app.sleep(30);
     assert(/second time/.test(txt(app.$("#auth-error"))), "asks for the confirmation"); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "different"); app.$("#auth-submit").click(); await app.sleep(30);
     assert(/don't match/.test(txt(app.$("#auth-error")))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
     fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50);
-    assert.deepStrictEqual(callsTo(app, "/auth/signup")[0].body, { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia", phone: "" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/signup")[0].body), { email: "nia@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Nia Park", firstName: "Nia", lastName: "Park", preferredName: "", phone: "" });
+  }));
+  await t("sign-up needs BOTH a first and a last name: with one missing nothing is sent and the message says so", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
+    app.$("#auth-toggle").click();
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
+    app.$("#auth-submit").click(); await app.sleep(30);
+    assert(/first name, last name/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error"))); assert.strictEqual(callsTo(app, "/auth/signup").length, 0);
   }));
   await t("after sign-up: says a confirmation email was sent, in green, offers to resend it, and opens the 6-digit code window for that address", () => withApp(signedOut({ routes: { "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
     app.$("#auth-toggle").click();
-    fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
+    fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1");
     app.$("#auth-submit").click(); await app.sleep(50);
     assert(/confirmation email to nia@x\.co/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error")));
     assert(app.$("#auth-error").classList.contains("info"), "good news is green, not red");
@@ -121,7 +129,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   await t("saving: the new password goes with the LINK's login (not a code), then they are signed in and told", () => withApp({ url: "http://localhost/?reset=1", session: { agent1102_recovery: RECOVERY }, routes: { "/auth/password": () => ok({ ok: true }) } }, async app => {
     fill(app, "#auth-password", "brandnew123"); fill(app, "#auth-confirm", "brandnew123"); app.$("#auth-submit").click(); await app.sleep(120);
     const call = callsTo(app, "/auth/password", "POST")[0];
-    assert.deepStrictEqual(call.body, { password: "brandnew123", confirmPassword: "brandnew123" }, "no code: opening the link was the confirmation");
+    assert.deepStrictEqual(noDev(call.body), { password: "brandnew123", confirmPassword: "brandnew123" }, "no code: opening the link was the confirmation");
     assert.strictEqual(call.headers.Authorization, `Bearer ${RECOVERY_TOKEN}`);
     assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN, "now a normal sign-in");
     assert.strictEqual(app.w.localStorage.getItem("agent1102_refresh_token"), "RECOVERY-REFRESH");
@@ -158,11 +166,11 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
 
   console.log("\nSettings: change email");
   const openProfile = async app => { app.$("#settings-btn").click(); await app.sleep(30); };
-  await t("sends a confirmation link and shows 'waiting for confirmation', without changing the shown address", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co" } }), "/auth/email/change": b => ok({ pendingEmail: b.email, currentEmail: "sam@x.co" }) } }, async app => {
+  await t("adding an email sends a confirmation link and shows 'waiting for confirmation', without changing the main email", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co" } }), "/auth/email/change": b => ok({ pendingEmail: b.email, currentEmail: "sam@x.co" }) } }, async app => {
     await openProfile(app);
     assert(!shown(app.$("#profile-email-pending")));
     app.$("#save-email").click(); await app.sleep(20);
-    assert(/Type your new email/.test(txt(app.$("#profile-msg")))); assert.strictEqual(callsTo(app, "/auth/email/change").length, 0);
+    assert(/Type the email address you want to add/.test(txt(app.$("#profile-msg")))); assert.strictEqual(callsTo(app, "/auth/email/change").length, 0);
     fill(app, "#profile-email", "new@x.co"); app.$("#save-email").click(); await app.sleep(40);
     assert.deepStrictEqual(callsTo(app, "/auth/email/change")[0].body, { email: "new@x.co" });
     assert(shown(app.$("#profile-email-pending")) && txt(app.$("#profile-email-pending-address")) === "new@x.co");
@@ -170,21 +178,143 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     assert(/confirmation link to new@x\.co/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
     assert.strictEqual(app.$("#profile-email").value, "");
   }));
-  await t("a change Supabase makes at once updates the shown address; a refused address shows the reason", () => withApp({ routes: { "/auth/email/change": b => b.email === "taken@x.co" ? bad(400, "An account with that email already exists.") : ok({ changed: true, email: b.email }) } }, async app => {
+  await t("an address that can't be added shows the server's reason, and nothing is shown as waiting", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co" } }), "/auth/email/change": b => b.email === "taken@x.co" ? bad(400, "That email address is already used by another account.") : bad(503, "I couldn't confirm that address, so I didn't add it. The site owner needs to turn on email confirmation in Supabase.") } }, async app => {
     await openProfile(app);
     fill(app, "#profile-email", "taken@x.co"); app.$("#save-email").click(); await app.sleep(40);
-    assert(/already exists/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("err"));
+    assert(/used by another account/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("err"));
     fill(app, "#profile-email", "instant@x.co"); app.$("#save-email").click(); await app.sleep(40);
-    assert.strictEqual(txt(app.$("#profile-email-current")), "instant@x.co"); assert(!shown(app.$("#profile-email-pending")));
+    assert(/turn on email confirmation/.test(txt(app.$("#profile-msg")))); assert(!shown(app.$("#profile-email-pending")));
+    assert.strictEqual(txt(app.$("#profile-email-current")), "sam@x.co", "the main email isn't touched");
+  }));
+  const emailRoutes = {
+    "/auth/emails": () => ok({ available: true, emails: [{ email: "sam@x.co", primary: true, verified: true }, { email: "work@x.co", primary: false, verified: true }, { email: "new@x.co", primary: false, verified: false }] }),
+    "/auth/email/change": () => ok({ pendingEmail: "later@x.co" }),
+  };
+  await t("Settings lists the account's emails: main, confirmed and waiting; extras can be removed (the main one can't), and the list follows", () => withApp({ routes: emailRoutes }, async app => {
+    await openProfile(app);
+    const items = [...app.w.document.querySelectorAll("#email-list .email-item")];
+    assert.deepStrictEqual(items.map(li => [txt(li.querySelector(".email-addr")), txt(li.querySelector(".email-tag"))]), [["sam@x.co", "Main"], ["work@x.co", "Confirmed"], ["new@x.co", "Waiting for confirmation"]]);
+    assert(items[2].querySelector(".email-tag").classList.contains("waiting"));
+    assert.deepStrictEqual(items.map(li => !!li.querySelector(".email-remove")), [false, true, true], "no Remove on the main email");
+    // removing one
+    emailRoutes["/auth/emails"] = (b, opts) => opts && opts.method === "DELETE" ? ok({ emails: [{ email: "sam@x.co", primary: true, verified: true }, { email: "new@x.co", primary: false, verified: false }] }) : ok({ available: true, emails: [] });
+    items[1].querySelector(".email-remove").click(); await app.sleep(50);
+    assert.deepStrictEqual(callsTo(app, "/auth/emails", "DELETE")[0].body, { email: "work@x.co" });
+    assert.deepStrictEqual([...app.w.document.querySelectorAll("#email-list .email-addr")].map(txt), ["sam@x.co", "new@x.co"]);
+    assert(/work@x\.co was removed/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
+    // the list can't hold HTML from an address
+    emailRoutes["/auth/emails"] = () => ok({ available: true, emails: [{ email: "<img src=x onerror=alert(1)>@x.co", primary: true, verified: true }] });
+    app.$("#save-email").click(); fill(app, "#profile-email", "later@x.co"); app.$("#save-email").click(); await app.sleep(60);
+    assert.strictEqual(app.w.document.querySelectorAll("#email-list img").length, 0, "shown as text, never as markup");
   }));
   await t("a change still waiting is shown when Settings opens after a page reload", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co", pendingEmail: "later@x.co" } }) } }, async app => {
     await openProfile(app);
     assert(shown(app.$("#profile-email-pending")) && txt(app.$("#profile-email-pending-address")) === "later@x.co");
   }));
 
+  await t("'Make main' is offered only on confirmed extra emails; it asks for a code sent to the CURRENT main email, and only then switches", () => {
+    const list = main => [{ email: "sam@x.co", primary: main === "sam@x.co", verified: true }, { email: "work@x.co", primary: main === "work@x.co", verified: true }, { email: "wait@x.co", primary: false, verified: false }];
+    let sentCount = 0;
+    const routes = {
+      "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co" } }),
+      "/auth/emails": () => ok({ available: true, emails: list("sam@x.co") }),
+      "/auth/emails/main/code": () => { sentCount++; return ok({ ok: true, sentTo: "s**@x.co" }); },
+      "/auth/emails/main": b => b.code === "123456" ? ok({ ok: true, main: b.email, emails: list(b.email) }) : bad(400, { error: "That code isn't right, or it has expired. Please try again.", badCode: true }),
+    };
+    return withApp({ routes }, async app => {
+      await openProfile(app);
+      const mains = [...app.w.document.querySelectorAll("#email-list .email-item")].map(li => !!li.querySelector(".email-make-main"));
+      assert.deepStrictEqual(mains, [false, true, false], "not on the main email, not on one still waiting");
+      app.w.document.querySelector(".email-make-main").click(); await app.sleep(60);
+      assert(dialogOpen(app), "the code window opens"); assert.strictEqual(sentCount, 1);
+      assert(/s\*\*@x\.co/.test(app.$("#code-dialog").textContent), "the window says where the code went (masked)");
+      assert(/sign-in codes and password resets will go to work@x\.co/.test(app.$("#code-dialog").textContent), "and what is about to change");
+      typeDigits(app, "000000"); await app.sleep(60);
+      assert(dialogOpen(app), "a wrong code keeps the window open for another try"); assert.strictEqual(callsTo(app, "/auth/emails/main").length, 1);
+      typeDigits(app, "123456"); await app.sleep(80);
+      assert(!dialogOpen(app));
+      assert.deepStrictEqual(callsTo(app, "/auth/emails/main").at(-1).body, { email: "work@x.co", code: "123456" });
+      assert.deepStrictEqual([...app.w.document.querySelectorAll("#email-list .email-item")].map(li => [txt(li.querySelector(".email-addr")), txt(li.querySelector(".email-tag"))]).slice(0, 2), [["sam@x.co", "Confirmed"], ["work@x.co", "Main"]]);
+      assert.strictEqual(txt(app.$("#profile-email-current")), "work@x.co", "the main email shown at the top follows");
+      assert(/work@x\.co is now your main email/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
+    });
+  });
+  await t("if the code can't be sent, nothing opens and the reason shows; closing the window changes nothing", () => withApp({ routes: {
+    "/auth/emails": () => ok({ available: true, emails: [{ email: "sam@x.co", primary: true, verified: true }, { email: "work@x.co", primary: false, verified: true }] }),
+    "/auth/emails/main/code": () => bad(429, { error: "I just sent a code. Please wait a minute before asking for another." }),
+  } }, async app => {
+    await openProfile(app); app.w.document.querySelector(".email-make-main").click(); await app.sleep(60);
+    assert(!dialogOpen(app)); assert(/Please wait a minute/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("err"));
+    assert.strictEqual(callsTo(app, "/auth/emails/main").length, 0);
+  }));
+
+  console.log("\nSettings: the password boxes appear when 'Change password' is pressed");
+  await t("at first only a Change password button shows; pressing it reveals the three boxes and Save / Cancel", () => withApp({}, async app => {
+    await openProfile(app);
+    const open = app.$("#show-password-form"), form = app.$("#password-form");
+    assert.strictEqual(txt(open), "Change password"); assert(shown(open) && form.hidden, "boxes hidden at first");
+    assert.strictEqual(open.getAttribute("aria-expanded"), "false");
+    assert(form.contains(app.$("#profile-password-current")) && form.contains(app.$("#profile-password")) && form.contains(app.$("#profile-password-confirm")) && form.contains(app.$("#save-password")) && form.contains(app.$("#cancel-password")));
+    open.click(); await app.sleep(10);
+    assert(!form.hidden && !shown(open), "boxes shown, button gone"); assert.strictEqual(open.getAttribute("aria-expanded"), "true");
+    assert.strictEqual(app.w.document.activeElement, app.$("#profile-password-current"), "the first box is ready to type in");
+    assert.strictEqual(txt(app.$("#save-password")), "Save new password");
+  }));
+  await t("Cancel hides the boxes again and forgets what was typed; closing and reopening Settings starts hidden too", () => withApp({}, async app => {
+    await openProfile(app); app.$("#show-password-form").click();
+    fill(app, "#profile-password", "newpassword1"); fill(app, "#profile-password-confirm", "newpassword1"); fill(app, "#profile-password-current", "oldpassword1");
+    app.$("#cancel-password").click(); await app.sleep(10);
+    assert(app.$("#password-form").hidden && shown(app.$("#show-password-form")));
+    for (const id of ["#profile-password", "#profile-password-confirm", "#profile-password-current"]) assert.strictEqual(app.$(id).value, "", id);
+    assert.strictEqual(callsTo(app, "/auth/password").length + callsTo(app, "/auth/password/code").length, 0, "nothing was sent");
+    app.$("#show-password-form").click(); app.w.document.dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await app.sleep(20);
+    await openProfile(app);
+    assert(app.$("#password-form").hidden, "hidden again after reopening");
+  }));
+
+  console.log("\nthe Access revoked page");
+  const revokedShown = app => app.$("#revoked-screen").style.display !== "none";
+  const SUSPENDED = { status: "suspended", until: new Date(Date.now() + 3 * 864e5).toISOString(), since: new Date().toISOString(), reason: "Spamming other users" };
+  const fillSignIn = async app => { fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); app.$("#auth-submit").click(); await app.sleep(60); };
+  await t("it isn't there until needed", () => withApp(signedOut(), async app => { assert(!revokedShown(app)); }));
+  await t("password right, then the emailed code, THEN the page says suspended, for how long, and why; nothing is saved", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/verify-code": () => ok({ revoked: SUSPENDED }) } }), async app => {
+    await fillSignIn(app);
+    assert(dialogOpen(app) && !revokedShown(app), "the code is asked for first and nothing is revealed yet");
+    typeDigits(app, "123456"); await app.sleep(80);
+    assert(!dialogOpen(app)); assert(revokedShown(app));
+    assert.strictEqual(txt(app.$("#revoked-title")), "Access revoked"); assert.strictEqual(txt(app.$("#revoked-headline")), "Your account has been suspended.");
+    assert.strictEqual(txt(app.$("#revoked-kind")), "Suspended"); assert(/^3 days, until .+ \(3 days left\)$/.test(txt(app.$("#revoked-duration"))), txt(app.$("#revoked-duration")));
+    assert.strictEqual(txt(app.$("#revoked-reason")), "Spamming other users");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "no session was kept");
+  }));
+  await t("a ban says banned and permanent; with no reason it says none was given; the reason is shown as text, never as markup", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ revoked: { status: "banned", until: null, reason: "<img src=x onerror=alert(1)> **bold**" } }) } }), async app => {
+    await fillSignIn(app);
+    assert(revokedShown(app)); assert.strictEqual(txt(app.$("#revoked-headline")), "Your account has been banned."); assert.strictEqual(txt(app.$("#revoked-kind")), "Banned");
+    assert(/Permanent/.test(txt(app.$("#revoked-duration")))); assert.strictEqual(txt(app.$("#revoked-reason")), "<img src=x onerror=alert(1)> **bold**");
+    assert.strictEqual(app.w.document.querySelectorAll("#revoked-screen img").length, 0);
+    app.w.agent1102Revoked.show({ status: "banned", until: null, reason: "" });
+    assert.strictEqual(txt(app.$("#revoked-reason")), "No reason was given.");
+  }));
+  await t("already signed in when it happens: the next answer from the server signs them out and shows the page with the same details", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: SUSPENDED }) } }, async app => {
+    await app.w.fetch("/some/api"); await app.sleep(60);
+    assert(revokedShown(app)); assert.strictEqual(txt(app.$("#revoked-reason")), "Spamming other users");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+    assert.strictEqual(txt(app.$("#auth-error")), "", "the plain banned message isn't shown as well");
+  }));
+  await t("'Back to sign in' closes the page and lands on the sign-in form", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ revoked: SUSPENDED }) } }), async app => {
+    await fillSignIn(app); assert(revokedShown(app));
+    app.$("#revoked-back").click(); await app.sleep(10);
+    assert(!revokedShown(app)); assert(shown(app.$("#auth-screen")));
+  }));
+  await t("an account Supabase itself banned (no details known) still gets the plain banned message, as before", () => withApp(signedOut({ routes: { "/auth/login": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
+    await fillSignIn(app); assert(!revokedShown(app)); assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT);
+  }));
+
   console.log("\nSettings: change password with an emailed 6-digit code (full-screen window)");
   const pwRoutes = (over = {}) => ({ "/auth/password/code": () => ok({ ok: true, sentTo: "s**@x.co" }), "/auth/password": () => ok({ ok: true }), ...over });
-  const readyToChange = async app => { await openProfile(app); fill(app, "#profile-password", "newpassword1"); fill(app, "#profile-password-confirm", "newpassword1"); };
+  const readyToChange = async app => { await openProfile(app); app.$("#show-password-form").click(); fill(app, "#profile-password", "newpassword1"); fill(app, "#profile-password-confirm", "newpassword1"); };
   await t("it needs both boxes to match; nothing is emailed until they do; then the code window opens with six boxes and the masked address", () => withApp({ routes: pwRoutes() }, async app => {
     await openProfile(app);
     assert(!dialogOpen(app));
@@ -204,10 +334,11 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     typeDigits(app, "12345"); await app.sleep(20);
     assert.strictEqual(callsTo(app, "/auth/password").length, 0, "five digits are not sent");
     typeDigits(app, "123456"); await app.sleep(40);
-    assert.deepStrictEqual(callsTo(app, "/auth/password")[0].body, { password: "newpassword1", confirmPassword: "newpassword1", code: "123456" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/password")[0].body), { password: "newpassword1", confirmPassword: "newpassword1", code: "123456" });
     for (const id of ["#profile-password", "#profile-password-confirm"]) assert.strictEqual(app.$(id).value, "", id + " cleared");
     assert(!dialogOpen(app)); assert(/Password changed/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
     assert(app.w.agent1102CodeDialog.verifiedThisSession(), "remembered for this session");
+    assert(app.$("#password-form").hidden && shown(app.$("#show-password-form")), "back to just the Change password button");
   }));
   await t("a wrong code keeps the window open with the reason, shakes, empties the boxes and keeps what was typed; 'Send a new code' asks for another", () => withApp({ routes: pwRoutes({ "/auth/password": () => bad(400, { error: "That code isn't right, or it has expired. Check your newest email, or ask for a new code.", badCode: true }) }) }, async app => {
     app.w.agent1102CodeDialog.cooldownMs = 0;
@@ -253,7 +384,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     fill(app, "#profile-password", "another-pass2"); fill(app, "#profile-password-confirm", "another-pass2");
     state.free = true; app.$("#save-password").click(); await app.sleep(40);
     assert(!dialogOpen(app), "no window the second time"); assert.strictEqual(callsTo(app, "/auth/password/code").length, 1, "no second email");
-    assert.deepStrictEqual(callsTo(app, "/auth/password")[1].body, { password: "another-pass2", confirmPassword: "another-pass2" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/password")[1].body), { password: "another-pass2", confirmPassword: "another-pass2" });
     assert(/Password changed/.test(txt(app.$("#profile-msg"))));
     // Supabase insists on a fresh code: the window opens after all
     state.free = false; fill(app, "#profile-password", "third-pass3"); fill(app, "#profile-password-confirm", "third-pass3");
@@ -270,11 +401,11 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   }));
 
   console.log("\nsign-up and reset codes (full-screen window on the sign-in screen)");
-  const signUp = async app => { app.$("#auth-toggle").click(); fill(app, "#auth-name", "Nia"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
+  const signUp = async app => { app.$("#auth-toggle").click(); fill(app, "#auth-first", "Nia"); fill(app, "#auth-last", "Park"); fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); fill(app, "#auth-confirm", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
   await t("sign-up code: six digits go to the server with the address and 'signup'; success signs them in and closes the window", () => withApp(signedOut({ routes: {
     "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
     await signUp(app); typeDigits(app, "654321"); await app.sleep(60);
-    assert.deepStrictEqual(callsTo(app, "/auth/verify-code")[0].body, { email: "nia@x.co", code: "654321", type: "signup" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/verify-code")[0].body), { email: "nia@x.co", code: "654321", type: "signup" });
     assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN); assert.strictEqual(app.w.localStorage.getItem("agent1102_refresh_token"), "RT-NEW");
   }));
   await t("sign-up code: a wrong code stays open with the reason; 'Send a new code' re-sends the confirmation email; closing leaves the resend button", () => withApp(signedOut({ routes: {
@@ -289,6 +420,65 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     app.w.document.getElementById("code-dialog-cancel").click(); await app.sleep(10);
     assert(!dialogOpen(app) && shown(app.$("#auth-resend")), "back on the sign-in screen with the resend button");
   }));
+  console.log("\nnew-device sign-in code");
+  const signIn = async app => { fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50); };
+  await t("every sign-in step carries this browser's secret: made once (43 URL-safe characters), kept, and the same each time", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/signup": () => ok({ session: null, needsConfirmation: true }) } }), async app => {
+    await signIn(app);
+    const first = callsTo(app, "/auth/login")[0].body;
+    assert(/^[A-Za-z0-9_-]{43}$/.test(first.deviceToken), first.deviceToken);
+    assert.strictEqual(first.trustDevice, true, "'Stay signed in' is ticked by default, so the browser is remembered");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_device"), first.deviceToken, "kept in this browser");
+    app.w.document.getElementById("code-dialog-cancel").click(); await app.sleep(10);
+    await signIn(app);
+    assert.strictEqual(callsTo(app, "/auth/login")[1].body.deviceToken, first.deviceToken, "the same secret the second time");
+  }));
+  await t("unticking 'Stay signed in' (a shared computer) tells the server not to remember the browser", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }) } }), async app => {
+    app.$("#auth-stay").checked = false;
+    await signIn(app);
+    assert.strictEqual(callsTo(app, "/auth/login")[0].body.trustDevice, false);
+  }));
+  await t("a new device: the password was right but no session came back, so the code window opens for the account's address, in green", () => withApp(signedOut({ routes: { "/auth/login": () => ok({ needsDeviceVerification: true, email: "Nia@X.co" }) } }), async app => {
+    await signIn(app);
+    assert(dialogOpen(app), "the code window is open");
+    assert(/Confirm it's you/.test(txt(app.w.document.getElementById("code-dialog-title"))), txt(app.w.document.getElementById("code-dialog-title")));
+    assert(/Nia@X\.co/.test(txt(app.w.document.getElementById("code-dialog")) ), "shows where the code went (the account's own spelling)");
+    assert(/don't recognise this device/.test(txt(app.$("#auth-error"))) && app.$("#auth-error").classList.contains("info"));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "not signed in yet");
+    assert(!shown(app.$("#auth-resend")), "the sign-up 'resend' button isn't offered here");
+  }));
+  await t("new-device code: six digits go to the server as type 'login' with the address and this browser's secret; success signs them in", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
+    await signIn(app); typeDigits(app, "135790"); await app.sleep(60);
+    const body = callsTo(app, "/auth/verify-code")[0].body;
+    assert.deepStrictEqual(noDev(body), { email: "nia@x.co", code: "135790", type: "login" });
+    assert.strictEqual(body.deviceToken, callsTo(app, "/auth/login")[0].body.deviceToken, "the same secret the sign-in used, so the server can remember it");
+    assert.strictEqual(body.trustDevice, true);
+    assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+  await t("new-device code: a wrong code stays open; 'Send a new code' asks for a sign-in code again (type 'login')", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ needsDeviceVerification: true, email: "nia@x.co" }), "/auth/resend": () => ok({ ok: true }),
+    "/auth/verify-code": () => bad(400, "That code isn't right, or it has expired. Check your newest email, or ask for a new code.") } }), async app => {
+    app.w.agent1102CodeDialog.cooldownMs = 0;
+    await signIn(app); typeDigits(app, "000000"); await app.sleep(60);
+    assert(dialogOpen(app) && /isn't right/.test(txt(app.w.document.getElementById("code-dialog-error"))));
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+    app.w.document.getElementById("code-dialog-resend").click(); await app.sleep(40);
+    assert.deepStrictEqual(callsTo(app, "/auth/resend")[0].body, { email: "nia@x.co", type: "login" });
+  }));
+  await t("a trusted device signs straight in with no code window", () => withApp(signedOut({ routes: { "/auth/login": () => ok(SESSION) } }), async app => {
+    await signIn(app);
+    assert(!dialogOpen(app)); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+  await t("sign-up on a project where Supabase signs new accounts in at once: the server still asks for a code, and it is checked as 'login'", () => withApp(signedOut({ routes: {
+    "/auth/signup": () => ok({ session: null, needsConfirmation: true, needsDeviceVerification: true, verifyType: "login", email: "nia@x.co" }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
+    await signUp(app);
+    assert(dialogOpen(app), "the code window opens");
+    assert(/confirm your email/.test(txt(app.$("#auth-error"))), txt(app.$("#auth-error")));
+    typeDigits(app, "246810"); await app.sleep(60);
+    assert.strictEqual(callsTo(app, "/auth/verify-code")[0].body.type, "login");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
+  }));
+
   await t("sign-up code for a banned account: the window closes and the banned message shows", () => withApp(signedOut({ routes: {
     "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
     await signUp(app); typeDigits(app, "123456"); await app.sleep(60);
@@ -302,7 +492,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     "/auth/forgot": () => ok({ message: "If there's an account for that email, I've sent it a message." }), "/auth/verify-code": () => ok(SESSION) } }), async app => {
     app.$("#auth-forgot").click(); fill(app, "#auth-email", "nia@x.co"); app.$("#auth-submit").click(); await app.sleep(50);
     assert(dialogOpen(app)); typeDigits(app, "111222"); await app.sleep(60);
-    assert.deepStrictEqual(callsTo(app, "/auth/verify-code")[0].body, { email: "nia@x.co", code: "111222", type: "recovery" });
+    assert.deepStrictEqual(noDev(callsTo(app, "/auth/verify-code")[0].body), { email: "nia@x.co", code: "111222", type: "recovery" });
     assert(!dialogOpen(app)); assert.deepStrictEqual(JSON.parse(app.w.sessionStorage.getItem("agent1102_recovery")), { a: RECOVERY_TOKEN, r: "RT-NEW" });
     assert(shown(app.$("#auth-confirm-wrap")), "the new-password screen"); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "not a normal sign-in yet");
     assert(/Code accepted/.test(txt(app.$("#auth-error"))));

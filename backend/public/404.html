@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- This page is shown at any missing address (/a/b/c): <base> keeps every relative link, including the site's cursor images, pointing at the site root. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Page Not Found | agent1102</title>
+<meta name="description" content="Page not found.">
+<meta name="robots" content="noindex, follow">
+<link rel="icon" type="image/png" href="/images/favicon/favicon.png">
+<link rel="apple-touch-icon" href="/images/favicon/favicon.png">
+
+<!-- Picks the saved light/dark theme before first paint, so there is no flash. (A separate file: the site blocks inline scripts.) -->
+<script src="/js/404-theme.js"></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<!-- Absolute paths on purpose: this page is shown at any missing address (/a/b/c), so relative links would break. -->
+<!-- style.css is the site's own stylesheet: the blue (--blue), light/dark colours and custom cursors all come from it. -->
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/404.css">
+</head>
+<body class="not-found">
+
+<main class="error-page">
+
+  <div class="error-header">
+    <p class="eyebrow">system error</p>
+    <h1 class="glow-text">404</h1>
+    <p class="subtitle">Looks like this page got lost in the void.</p>
+  </div>
+
+  <div class="error-card js-interactive-container">
+    <h3>Path Diverted</h3>
+    <p>The link you clicked might be broken, or the page may have been removed. Let's get you back to home.</p>
+    <a href="https://agent1102.jymer1102.com/" class="submit-btn">Return to Home</a>
+  </div>
+
+</main>
+
+<script src="/js/404.js"></script>
+</body>
+</html>

@@ -2094,29 +2094,12 @@
             this.highScore = ['10', '11', ''].concat(highScoreStr.split(''));
 
             // --- agent1102 HIGH SCORE SYNC ---
-            // Saves to the trex_highscores table via the backend (it only
-            // overwrites when the score beats the saved one).
-            const token = localStorage.getItem("agent1102_token");
-
-            if (token) {
-                const BACKEND_URL = "https://agent1102.onrender.com";
-
-                fetch(`${BACKEND_URL}/trex-score`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ score: distance, token: token }),
-                    keepalive: true
-                })
-                    .then(response => {
-                        if (!response.ok) {
-                            throw new Error(`Server returned a ${response.status} error.`);
-                        }
-                        return response.json();
-                    })
-                    .then(data => console.log("agent1102 Sync:", data.message))
-                    .catch(err => console.error("Score sync failed:", err));
+            // Saves to the trex_highscores table via the backend (it only overwrites when the score beats the saved one).
+            // The sending itself (refreshing an expired sign-in, trying again later if the connection is down) is in /js/gamescore.js.
+            if (window.agent1102Scores) {
+                window.agent1102Scores.submit("trex", distance, { keepalive: true });
             } else {
-                console.log("User not logged into agent1102, score not saved.");
+                console.warn("agent1102 Sync: /js/gamescore.js did not load, the score was not sent.");
             }
         },
 

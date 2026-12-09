@@ -11,8 +11,6 @@
     themeBtn.innerHTML = isLight ? '<i class="fa-solid fa-sun"></i>' : '<i class="fa-solid fa-moon"></i>';
     
     localStorage.setItem("theme", isLight ? "light" : "dark");
-    
-    applyEaster();
   });
 
   // New chat (keeps the old behavior: saves the current chat, then starts fresh)

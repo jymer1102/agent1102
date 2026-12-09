@@ -14,12 +14,17 @@ const cors = require("cors");
 const path = require("path");
 const { createClient } = require("@supabase/supabase-js");
 const { createAuth, isBanned } = require("./lib/auth");
+const { createSuspensions } = require("./lib/suspensions");
+const { createEmails } = require("./lib/emails");
+const { isAdmin } = require("./lib/admin");
 const security = require("./lib/security");
 const { createLimiter } = require("./lib/ratelimit");
 const { wrapAsyncRoutes } = require("./lib/asyncwrap");
 const { createUserMeta } = require("./lib/usermeta");
+const { createProfiles } = require("./lib/profiles");
 const { createSecretBox } = require("./lib/secrets");
 const { createUserSettings } = require("./lib/usersettings");
+const { createDevices } = require("./lib/devices");
 const groq = require("./lib/groq");
 
 const app = express();
@@ -35,6 +40,19 @@ app.use(security.securityHeaders(siteOrigins));
 app.use(cors(security.corsOptions(siteOrigins)));
 // Sign-in, account and settings requests are tiny: a small limit stops anyone posting megabytes at them
 app.use(["/auth/signup", "/auth/login", "/auth/refresh", "/auth/update", "/auth/delete", "/prefs", "/memory", "/settings"], express.json({ limit: "20kb" }));
+// The games live at /trex and /pacman: no trailing slash, no index.html. The old endings redirect to the clean address.
+// (Each game page has a <base href="/game/"> so its sounds, fonts and scripts still load from the folder.)
+for (const game of ["trex", "pacman"]) {
+  const clean = (req, res) => {
+    const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+    res.redirect(301, `/${game}${qs}`);
+  };
+  app.get(`/${game}/index.html`, clean);
+  app.get(`/${game}`, (req, res, next) => {
+    if (req.path.endsWith("/")) return clean(req, res); // /trex/ -> /trex
+    res.set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "public", game, "index.html"), err => err && next(err));
+  });
+}
 // html/js/css are re-checked on every load so a redeploy is picked up right away (no stale scripts)
 app.use(express.static(path.join(__dirname, "public"), {
   setHeaders: (res, filePath) => { if (/\.(html|js|css)$/i.test(filePath)) res.setHeader("Cache-Control", "no-cache"); },
@@ -75,6 +93,9 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_KEY
 );
 
+const suspensions = createSuspensions(supabaseAdmin, { ttlMs: Number(process.env.SUSPENSION_CACHE_MS) || undefined }); // (SUSPENSION_CACHE_MS only lets tests shorten how long this is remembered) // who is suspended or banned, and why (lib/suspensions.js)
+const emails = createEmails(supabaseAdmin); // the emails each account can sign in with (lib/emails.js)
+const restriction = user => suspensions.restriction(user); // null, or { status, until, reason } for the "Access revoked" page
 const auth = createAuth(supabase, { ttlMs: Number(process.env.AUTH_CACHE_MS) || undefined }); // (AUTH_CACHE_MS only lets tests shorten how long a sign-in is remembered) // verified-user lookup (cached), used by /chat, /memory and /prefs
 
 // ============================================================
@@ -113,6 +134,8 @@ function friendlyAuthError(error, fallback) {
     const min = /at least (\d+) characters/i.exec(text);
     return min ? `Your password needs to be at least ${min[1]} characters.` : "That password is too weak. Please choose a longer one.";
   }
+  if (code === "current_password_required" || has(/current password required/i)) return "Please type your current password too.";
+  if (code === "current_password_mismatch" || has(/current password (is )?(incorrect|wrong|invalid|does not match)/i)) return "That current password isn't right. Please try again.";
   if (code === "same_password" || has(/different from the old password/i)) return "Your new password must be different from your current one.";
   if (code === "reauthentication_needed" || has(/requires reauthentication/i)) return "For your security I need to email you a confirmation code first. Tap \"Send confirmation code\", then enter the code.";
   if (code === "reauthentication_not_valid" || code === "otp_expired" || has(/nonce|token has expired or is invalid|otp.*expired/i)) return "That code isn't right, or it has expired. Check your newest email, or ask for a new code.";
@@ -196,11 +219,16 @@ const L = {
   chat: createLimiter({ windowMs: MIN, max: 30, key: signedInKey, message: slowDown("You're sending messages very quickly.") }),
   chatSignedOut: createLimiter({ windowMs: 10 * MIN, max: 10, key: signedOutKey, message: slowDown("Please sign in to keep chatting.") }),
   study: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've made a lot of study requests.") }),
+  imageDownload: createLimiter({ windowMs: 10 * MIN, max: 60, key: personKey, message: slowDown("You've downloaded a lot of images.") }),
   images: createLimiter({ windowMs: 10 * MIN, max: 10, key: personKey, message: slowDown("You've made a lot of image requests.") }),
   webImages: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've searched for a lot of pictures.") }),
   title: createLimiter({ windowMs: MIN, max: 30, key: personKey, message: slowDown("Too many requests.") }),
   tts: createLimiter({ windowMs: MIN, max: 60, key: personKey, message: slowDown("Too many read-aloud requests.") }),
+  chatBackground: createLimiter({ windowMs: 10 * MIN, max: 15, key: personKey, message: slowDown("You've changed your chat background a lot.") }),
   settings: createLimiter({ windowMs: 10 * MIN, max: 30, key: personKey, message: slowDown("You've changed your settings a lot. Please wait a few minutes.") }),
+  // the admin panel: browsing is generous, asking the AI is not (each question is a paid AI call that reads a lot of chat text)
+  admin: createLimiter({ windowMs: MIN, max: 120, key: personKey, message: slowDown("You're using the admin tools very quickly.") }),
+  adminAsk: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've asked the AI a lot of questions.") }),
   linkPreview: createLimiter({ windowMs: MIN, max: 90, key: personKey, message: slowDown("Too many link previews.") }),
 };
 app.use(L.everything); // a generous per-address backstop for every API route (the page's own files are served before this)
@@ -230,9 +258,11 @@ app.use(async (req, res, next) => {
   if (!token) return next();
   let user;
   try { user = await auth.verify(token); } catch (_) { return next(); } // can't tell: the route's own check decides
-  if (!user || !isBanned(user)) return next();
+  if (!user) return next();
+  const revoked = await restriction(user);
+  if (!revoked) return next();
   revokeSessions(user, token);
-  res.status(403).json({ error: MSG.banned, code: "user_banned" });
+  res.status(403).json({ error: MSG.banned, code: "user_banned", revoked }); // `revoked` is what the page's "Access revoked" screen shows
 });
 
 
@@ -245,23 +275,29 @@ const { TEXT_MODEL, VISION_MODEL, MAX_IMAGES_PER_REQUEST } = require("./lib/mode
 const { SYSTEM_PROMPT, MATH_VISUALS_GUIDE } = require("./lib/system-prompt");
 // This site's own address (SITE_URL may hold several comma-separated ones: the first is the main one). Every link in the emails
 // Supabase sends (confirm sign-up, reset password, confirm email change) is told to come back to <this>/auth/callback.
-const siteUrl = () => String(process.env.SITE_URL || "https://agent1102.onrender.com").split(",")[0].trim().replace(/\/+$/, "");
+const siteUrl = () => String(process.env.SITE_URL || "https://agent1102.jymer1102.com").split(",")[0].trim().replace(/\/+$/, "");
 const userMeta = createUserMeta({ supabaseAdmin, auth });
-// People can store their own Groq key. It is encrypted with a key derived from KEY_ENCRYPTION_SECRET, or else from the service key.
+// The one writer of the profiles table (always a complete row: name, email, phone, preferred name, picture).
+const profiles = createProfiles({ supabaseAdmin });
+// People can store their own AI key (Groq, OpenAI, Claude, Gemini...). It is encrypted with a key derived from KEY_ENCRYPTION_SECRET, or else from the service key.
 const secretBox = createSecretBox(process.env.KEY_ENCRYPTION_SECRET || process.env.SUPABASE_SERVICE_KEY);
 const userSettings = createUserSettings({ supabaseAdmin, box: secretBox, ttlMs: Number(process.env.SETTINGS_CACHE_MS) || 60 * 1000 }); // (the cache is cleared whenever the person saves a change; the env variable only lets tests shorten it)
+// New-device check: a sign-in from a browser the account hasn't confirmed by email asks for an emailed code (lib/devices.js, supabase/devices.sql).
+// DEVICE_VERIFICATION=off turns it off.
+const devices = createDevices({ supabaseAdmin, enabled: String(process.env.DEVICE_VERIFICATION || "").toLowerCase() !== "off" });
+devices.probe().catch(() => {});
 const ctx = {
-  app, supabase, supabaseAdmin, auth, isBanned, userMeta, userSettings, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
+  app, supabase, supabaseAdmin, auth, isBanned, restriction, suspensions, emails, isAdmin, userMeta, profiles, userSettings, devices, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
   TEXT_MODEL, VISION_MODEL, MAX_IMAGES_PER_REQUEST, SYSTEM_PROMPT, MATH_VISUALS_GUIDE, ROOT,
 };
-// Requests that call the AI run with the person's own Groq key if they saved one (otherwise the shared key, as before).
+// Requests that call the AI run with the person's own AI (their key, and the model they chose) if they saved one; otherwise the shared key, as before.
 app.use(["/chat", "/study", "/graph", "/title"], async (req, res, next) => {
-  let key = null;
+  let config = null;
   try {
     const user = await auth.verify(auth.bearer(req));
-    key = user ? await userSettings.groqKey(user.id) : null;
+    config = user ? await userSettings.aiConfig(user.id) : null;
   } catch (_) { /* can't look it up: use the shared key */ }
-  if (key) return groq.runWithKey(key, next);
+  if (config) return groq.runWithConfig(config, next);
   next();
 });
 require("./routes/linkpreview")(ctx);
@@ -272,17 +308,30 @@ require("./routes/media")(ctx);
 require("./routes/webimages")(ctx);
 require("./routes/auth")(ctx);
 require("./routes/eggs")(ctx);
+require("./routes/chatbackground")(ctx);
 require("./routes/scores")(ctx);
 require("./routes/settings")(ctx);
 require("./routes/authemail")(ctx);
 require("./routes/chats")(ctx);
+require("./routes/admin")(ctx);
+require("./routes/announcements")(ctx);
+
+// --- NOT FOUND ---
+// Nothing above answered. A browser asking for a page gets the 404 page (public/404.html, with the real 404 status, so search
+// engines don't index it); anything else (API calls, images, scripts) just gets a plain 404 from Express.
+app.use((req, res, next) => {
+  if ((req.method !== "GET" && req.method !== "HEAD") || !/text\/html/i.test(req.headers.accept || "")) return next();
+  res.status(404).set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "public", "404.html"), err => err && next(err));
+});
 
 // --- ERROR HANDLER ---
 app.use((err, req, res, next) => {
   if (err.type === "entity.too.large") {
     const msg = req.path === "/auth/avatar"
       ? `That picture is too big. Profile pictures can be up to ${ctx.AVATAR_MAX_BYTES / 1024 / 1024} MB.`
-      : MSG.tooLarge;
+      : req.path === "/chat-background"
+        ? `That picture is too big. Chat backgrounds can be up to ${ctx.CHAT_BG_MAX_BYTES / 1024 / 1024} MB.`
+        : MSG.tooLarge;
     return res.status(413).json({ error: msg });
   }
   if (err.type === "entity.parse.failed") return res.status(400).json({ error: MSG.badRequest });
@@ -299,7 +348,7 @@ const server = app.listen(PORT, () => console.log(`Server running on port ${PORT
 // Only the FIRST address of SITE_URL is used (it may be a comma-separated list), the ping has a timeout, and it
 // stays off on a laptop or in tests unless SITE_URL is set, so a local run never pokes the live site.
 const firstOrigin = v => String(v || "").split(",")[0].trim().replace(/\/+$/, "");
-const SELF_URL = process.env.SELF_PING === "off" ? "" : firstOrigin(process.env.RENDER_EXTERNAL_URL || process.env.SITE_URL || (process.env.RENDER ? "https://agent1102.onrender.com" : ""));
+const SELF_URL = process.env.SELF_PING === "off" ? "" : firstOrigin(process.env.RENDER_EXTERNAL_URL || process.env.SITE_URL || (process.env.RENDER ? "https://agent1102.jymer1102.com" : ""));
 function selfPing() {
   fetch(`${SELF_URL}/ping`, { signal: AbortSignal.timeout(10000) })
     .then((res) => console.log(`Self-ping OK (${res.status})`))

@@ -18,18 +18,14 @@ const STUDY_MAX_MATERIAL = 40000;
 async function groqStudy(system, user, { json, maxTokens, signal }) {
   // never wait forever on the AI service, and stop as soon as the person has left (signal) so we don't pay for answers nobody reads
   const timeout = AbortSignal.timeout(60000);
-  const response = await fetch(groq.url(), { // GROQ_API_URL can point this elsewhere (the tests do), same as the chat route
-    method: "POST",
-    headers: groq.authHeaders(), // the shared key, or the person's own (lib/groq.js)
-    body: JSON.stringify({
-      model: TEXT_MODEL,
-      max_tokens: maxTokens,
-      temperature: json ? 0.4 : 0.6,
-      ...(json ? { response_format: { type: "json_object" } } : {}),
-      messages: [{ role: "system", content: system }, { role: "user", content: user }],
-    }),
-    signal: signal && AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout,
-  });
+  // groq.post sends it to whichever AI is answering: the shared key, or the person's own (lib/groq.js). GROQ_API_URL can point the shared one elsewhere (the tests do).
+  const response = await groq.post({
+    model: TEXT_MODEL,
+    max_tokens: maxTokens,
+    temperature: json ? 0.4 : 0.6,
+    ...(json ? { response_format: { type: "json_object" } } : {}),
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+  }, signal && AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout);
   const data = await response.json().catch(() => ({})); // an HTML error page from a gateway is not JSON
   if (!data.choices || !data.choices[0]) {
     const info = groq.describeError(data, response); // logs the AI service's own wording, returns plain words
@@ -160,10 +156,7 @@ function cleanCards(raw, want) {
 const MAX_STUDY_PHOTOS = 6; // read in batches of 3 (the vision model's per-request limit)
 
 async function transcribeChunk(list, start) {
-  const response = await fetch(groq.url(), { // GROQ_API_URL can point this elsewhere (the tests do), same as the chat route
-    method: "POST",
-    headers: groq.authHeaders(), // the shared key, or the person's own (lib/groq.js)
-    body: JSON.stringify({
+  const response = await groq.post({
       model: VISION_MODEL,
       max_tokens: 3500,
       temperature: 0.1,
@@ -174,7 +167,6 @@ async function transcribeChunk(list, start) {
           { type: "text", text: "Transcribe everything written or printed on these page photos, in reading order, image by image (start each with 'Image N:'). Copy all text exactly, including handwriting. Number every problem or question as it appears. Write math as LaTeX inside \\( ... \\). Copy any table as a markdown table with every row and column. Describe any diagram or graph briefly in [square brackets]. Write [word?] after a handwritten word or digit you are unsure of. Mark words you truly cannot read as [illegible]. Do NOT solve anything and do NOT add commentary." + ` Number the images starting at Image ${start}.` },
         ],
       }],
-    }),
   });
   const data = await response.json();
   if (!data.choices || !data.choices[0]) {

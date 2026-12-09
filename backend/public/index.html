@@ -14,18 +14,17 @@
   <meta property="og:site_name" content="agent1102" />
   <meta property="og:title" content="agent1102" />
   <meta property="og:description" content="agent1102 — your personal AI assistant by jymer1102." />
-  <meta property="og:url" content="https://agent1102.onrender.com" />
-  <!-- Social preview = the favicon, at large-card size (1200x630, see images/favicon/social-preview.png) -->
-  <meta property="og:image" content="https://agent1102.onrender.com/images/favicon/social-preview.png" />
-  <meta property="og:image:secure_url" content="https://agent1102.onrender.com/images/favicon/social-preview.png" />
-  <meta property="og:image:type" content="image/png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
+  <meta property="og:url" content="https://agent1102.jymer1102.com" />
+  <!-- Social preview = the favicon itself (images/favicon/favicon.png, 658x658 square) -->
+  <meta property="og:image" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
+  <meta property="og:image:secure_url" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
+  <meta property="og:image:width" content="658" />
+  <meta property="og:image:height" content="658" />
   <meta property="og:image:alt" content="agent1102 logo" />
-  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="agent1102" />
   <meta name="twitter:description" content="agent1102 — your personal AI assistant by jymer1102." />
-  <meta name="twitter:image" content="https://agent1102.onrender.com/images/favicon/social-preview.png" />
+  <meta name="twitter:image" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
   <meta name="twitter:image:alt" content="agent1102 logo" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -42,14 +41,33 @@
   <!-- mhchem extension: lets the AI write chemical equations with \ce{...} inside the same math delimiters -->
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/mhchem.min.js" integrity="sha384-ifpG+NlgMq0kvOSGqGQxW1mJKpjjMDmZdpKGq3tbvD3WPhyshCEEYClriK/wRVU0" crossorigin="anonymous"></script>
 
-  <link rel="preload" as="image" href="images/cursor/custom-j-cursor.png" />
-  <link rel="preload" as="image" href="images/cursor/custom-j-cursor-pointer.png" />
-  <link rel="stylesheet" href="style.css?v=20261114b" />
+  <link rel="preload" as="image" href="images/cursor/arrow.cur" />
+  <link rel="preload" as="image" href="images/cursor/pointer.cur" />
+  <link rel="preload" as="image" href="images/cursor/text-select.cur" />
+  <link rel="preload" as="image" href="images/cursor/unavailable.cur" />
+  <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
+  <link rel="stylesheet" href="style.css?v=20261207c" />
 </head>
 
 <body>
 
-<div id="bg-layer" aria-hidden="true"></div>
+<div id="chat-bg-layer" aria-hidden="true"></div>
+
+<!-- Shown (js/revoked.js) to a suspended or banned person after they have signed in with their code: what happened, for how long, and why -->
+<div id="revoked-screen" style="display:none" role="alertdialog" aria-modal="true" aria-labelledby="revoked-title" aria-describedby="revoked-headline">
+  <div class="auth-box revoked-box">
+    <div class="revoked-icon" aria-hidden="true"><i class="fa-solid fa-ban"></i></div>
+    <h1 id="revoked-title">Access revoked</h1>
+    <p id="revoked-headline" class="revoked-headline"></p>
+    <dl class="revoked-details">
+      <div><dt>Status</dt><dd id="revoked-kind"></dd></div>
+      <div><dt>For how long</dt><dd id="revoked-duration"></dd></div>
+      <div><dt>Reason</dt><dd id="revoked-reason"></dd></div>
+    </dl>
+    <p>If you think this is a mistake, please contact the site owner.</p>
+    <button type="button" class="primary" id="revoked-back">Back to sign in</button>
+  </div>
+</div>
 
 <div id="auth-screen">
   <div class="auth-box">
@@ -57,7 +75,11 @@
     <p id="auth-subtitle">Sign in to your account</p>
     <!-- A real <form> with proper autocomplete values, so the browser / password manager offers to save and autofill the login -->
     <form id="auth-form" class="auth-form" autocomplete="on" novalidate>
-      <input type="text" id="auth-name" name="name" autocomplete="name" placeholder="Your name" style="display:none" />
+      <div class="auth-name-row" id="auth-name-row" style="display:none">
+        <input type="text" id="auth-first" name="first-name" autocomplete="given-name" maxlength="30" placeholder="First name" />
+        <input type="text" id="auth-last" name="last-name" autocomplete="family-name" maxlength="30" placeholder="Last name" />
+      </div>
+      <input type="text" id="auth-preferred" name="preferred-name" autocomplete="nickname" maxlength="40" placeholder="Preferred name (what the AI calls you, optional)" style="display:none" />
       <input type="tel" id="auth-phone" name="phone" autocomplete="tel" placeholder="Phone number (optional, like +1 555 123 4567)" style="display:none" />
       <input type="text" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" id="auth-email" name="email" placeholder="Email" />
       <div class="pw-wrap" id="auth-password-wrap">
@@ -105,10 +127,12 @@
         </span>
         <span id="settings-name">Account</span>
       </button>
+      <button class="icon-btn" id="admin-btn" title="Admin" aria-label="Open admin tools" aria-haspopup="dialog" hidden><i class="fa-solid fa-user-shield"></i></button>
       <button class="icon-btn" id="theme-btn" title="Toggle theme" aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button>
     </div>
   </div>
   <div id="overlay"></div>
+  <div id="announcement-bar" class="announcement-bar" role="region" aria-label="Notifications" hidden></div>
   <header>
     <div style="display:flex;gap:0.5rem">
       <button class="icon-btn" id="history-btn" title="Chat history"><i class="fa-solid fa-sidebar-open fa-comment"></i></button>
@@ -116,6 +140,8 @@
     <span class="header-title" id="header-title">agent1102</span>
     <div class="header-btns" id="header-btns"></div>
   </header>
+  <!-- The image button in the header opens this. No "capture" attribute, so the phone or computer shows its own picker (take a photo, photo library, files). js/chatbackground.js -->
+  <input type="file" id="chat-bg-input" accept="image/*,.heic,.heif,.svg,.avif" style="display:none" />
   <div id="chat"></div>
   <div id="input-area">
     <div id="preview-area">
@@ -160,35 +186,64 @@
         </div>
 
         <div class="field">
-          <label for="profile-name">Username</label>
-          <div class="field-row">
-            <input type="text" id="profile-name" class="modal-input" maxlength="60" autocomplete="nickname" placeholder="Your name" />
-            <button type="button" id="save-name" class="modal-btn primary">Save</button>
+          <label for="profile-name-show">Name</label>
+          <button type="button" id="profile-name-show" class="name-display" aria-expanded="false" title="Click to edit your name"><span id="profile-name-text">&mdash;</span></button>
+          <div id="profile-name-edit" hidden>
+            <div class="field-row">
+              <input type="text" id="profile-first" class="modal-input" maxlength="30" autocomplete="given-name" placeholder="First name" aria-label="First name" />
+              <input type="text" id="profile-last" class="modal-input" maxlength="30" autocomplete="family-name" placeholder="Last name" aria-label="Last name" />
+            </div>
+            <div class="field-row name-actions">
+              <button type="button" id="save-name" class="modal-btn primary">Save</button>
+              <button type="button" id="cancel-name" class="modal-btn subtle">Cancel</button>
+            </div>
           </div>
         </div>
 
         <div class="field">
-          <label for="profile-email">Email</label>
-          <p class="field-note">Account email: <strong id="profile-email-current">&mdash;</strong></p>
-          <p class="field-note pending" id="profile-email-pending" hidden>Waiting for you to confirm <strong id="profile-email-pending-address"></strong>. Open the link in the email I sent there to finish. Your email stays the same until you do.</p>
+          <label for="profile-preferred">Preferred name</label>
           <div class="field-row">
-            <input type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" id="profile-email" class="modal-input" placeholder="New email address" />
-            <button type="button" id="save-email" class="modal-btn primary">Send confirmation</button>
+            <input type="text" id="profile-preferred" class="modal-input" maxlength="40" autocomplete="off" placeholder="What should the AI call you?" />
+            <button type="button" id="save-preferred" class="modal-btn primary">Save</button>
+          </div>
+          <p class="field-note">The AI will call you this. Leave it empty and save if you'd rather it didn't use a name.</p>
+        </div>
+
+        <div class="field">
+          <label for="profile-email">Emails</label>
+          <p class="field-note">Sign in with any email below, using the same password. A new email has to be confirmed before it works. Codes and password resets go to your main email.</p>
+          <ul class="email-list" id="email-list" aria-label="Your email addresses"></ul>
+          <p class="field-note">Main email: <strong id="profile-email-current">&mdash;</strong></p>
+          <p class="field-note pending" id="profile-email-pending" hidden>Waiting for you to confirm <strong id="profile-email-pending-address"></strong>. Open the link in the email I sent there, and it will be added to your account.</p>
+          <div class="field-row">
+            <input type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" id="profile-email" class="modal-input" placeholder="Add another email address" />
+            <button type="button" id="save-email" class="modal-btn primary">Add email</button>
           </div>
         </div>
 
         <div class="field">
-          <label for="profile-password">Password</label>
-          <div class="pw-wrap">
-            <input type="password" id="profile-password" class="modal-input" autocomplete="new-password" placeholder="New password" />
-            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+          <label for="show-password-form">Password</label>
+          <!-- Only this button shows at first; pressing it reveals the boxes below (js/settings.js) -->
+          <button type="button" id="show-password-form" class="modal-btn primary" aria-expanded="false" aria-controls="password-form">Change password</button>
+          <div id="password-form" class="password-form" hidden>
+            <div class="pw-wrap" id="profile-password-current-wrap">
+              <input type="password" id="profile-password-current" class="modal-input" autocomplete="current-password" placeholder="Current password" aria-label="Current password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="pw-wrap">
+              <input type="password" id="profile-password" class="modal-input" autocomplete="new-password" placeholder="New password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="pw-wrap">
+              <input type="password" id="profile-password-confirm" class="modal-input" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="field-row password-actions">
+              <button type="button" id="save-password" class="modal-btn primary">Save new password</button>
+              <button type="button" id="cancel-password" class="modal-btn subtle">Cancel</button>
+            </div>
+            <p class="field-note">To keep your account safe, I'll email you a code to confirm it's you. You only need to enter it once each time you sign in.</p>
           </div>
-          <div class="pw-wrap">
-            <input type="password" id="profile-password-confirm" class="modal-input" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password" />
-            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
-          </div>
-          <button type="button" id="save-password" class="modal-btn primary">Change password</button>
-          <p class="field-note">To keep your account safe, I'll email you a 6-digit code to confirm it's you. You only need to enter it once each time you sign in.</p>
         </div>
 
         <p id="profile-msg" class="settings-msg" role="status" aria-live="polite"></p>
@@ -224,32 +279,30 @@
 
         <div class="field key-section">
           <div class="key-title">
-            <label for="groq-key">Use your own Groq API key</label>
-            <span class="badge-suggested">Suggested</span>
+            <label for="ai-provider">Use your own AI API key</label>
+            <span class="badge-suggested">Groq suggested</span>
           </div>
-          <p class="field-note">With your own key, the AI uses your own usage limits instead of the shared ones, so you're much less likely to get slowed down.</p>
-          <p id="groq-status" class="key-status" role="status" aria-live="polite">Using the shared key.</p>
+          <p class="field-note">With your own key, the AI uses your own usage limits instead of the shared ones, so you're much less likely to get slowed down. Use a key from any AI service you already have: Groq, OpenAI, Claude, Gemini and more. Not sure? I suggest Groq: it's free and fast.</p>
+          <p id="ai-key-status" class="key-status" role="status" aria-live="polite">Using the shared key.</p>
+          <select id="ai-provider" class="modal-input" aria-label="AI service"></select>
+          <p id="ai-provider-note" class="field-note"></p>
+          <input type="text" id="ai-base-url" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Address, like https://api.example.com/v1" aria-label="Address of the AI service" hidden />
+          <input type="text" id="ai-model" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Model name (optional)" aria-label="Model name" />
           <div class="field-row">
             <div class="pw-wrap">
-              <input type="password" id="groq-key" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="gsk_..." />
+              <input type="password" id="ai-key" class="modal-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key" />
               <button type="button" class="pw-toggle" aria-label="Show key" aria-pressed="false" title="Show key"><i class="fa-solid fa-eye"></i></button>
             </div>
-            <button type="button" id="groq-save" class="modal-btn primary">Save key</button>
+            <button type="button" id="ai-key-save" class="modal-btn primary">Save key</button>
           </div>
-          <button type="button" id="groq-remove" class="modal-btn subtle" hidden>Remove my key</button>
-          <p id="groq-msg" class="settings-msg" role="status" aria-live="polite"></p>
+          <button type="button" id="ai-key-remove" class="modal-btn subtle" hidden>Remove my key</button>
+          <p id="ai-key-msg" class="settings-msg" role="status" aria-live="polite"></p>
 
           <details class="settings-details">
             <summary><i class="fa-solid fa-circle-question"></i> How do I get a key?</summary>
             <div class="details-body">
-              <ol class="steps">
-                <li>Go to <a href="https://console.groq.com" target="_blank" rel="noopener noreferrer">console.groq.com</a> and sign up or log in. It's free.</li>
-                <li>Open the <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">API Keys page</a> and tap <strong>Create API Key</strong>.</li>
-                <li>Give it any name (like &ldquo;agent1102&rdquo;) and tap <strong>Submit</strong>.</li>
-                <li>Copy the key right away. It starts with <code>gsk_</code> and Groq only shows it once.</li>
-                <li>Paste it into the box above and tap <strong>Save key</strong>.</li>
-              </ol>
-              <p class="field-note">Your key is stored encrypted and is only used for your own requests. Remove it any time to go back to the shared key.</p>
+              <ol class="steps" id="ai-key-steps"></ol>
+              <p class="field-note">Your key is stored encrypted and is only used for your own requests. Remove it any time to go back to the shared key. Most AI services other than Groq charge for what you use, so check their prices first.</p>
             </div>
           </details>
         </div>
@@ -272,34 +325,58 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="admin-modal">
+  <div class="modal-box settings-box admin-box" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+    <div class="settings-head">
+      <h2 id="admin-title"><i class="fa-solid fa-user-shield"></i> Admin</h2>
+      <button class="icon-btn" id="admin-close" title="Close admin" aria-label="Close admin"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="settings-tabs" role="tablist" aria-label="Admin pages">
+      <button type="button" role="tab" class="settings-tab admin-tab" data-page="overview" aria-selected="true"><i class="fa-solid fa-gauge"></i><span>Overview</span></button>
+      <button type="button" role="tab" class="settings-tab admin-tab" data-page="users" aria-selected="false" tabindex="-1"><i class="fa-solid fa-users"></i><span>Users</span></button>
+      <button type="button" role="tab" class="settings-tab admin-tab" data-page="notify" aria-selected="false" tabindex="-1"><i class="fa-solid fa-bullhorn"></i><span>Notify</span></button>
+      <button type="button" role="tab" class="settings-tab admin-tab" data-page="ask" aria-selected="false" tabindex="-1"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Ask AI</span></button>
+      <button type="button" role="tab" class="settings-tab admin-tab" data-page="activity" aria-selected="false" tabindex="-1"><i class="fa-solid fa-clock-rotate-left"></i><span>Activity</span></button>
+    </div>
+    <div class="settings-body" id="admin-body"></div>
+  </div>
+</div>
+
 <canvas id="backpack-egg-canvas"></canvas>
 <div id="backpack-egg-overlay">
   <div id="backpack-egg-wrap">🎒</div>
   <div id="backpack-egg-label"><i class="fa-solid fa-bomb"></i> ALLAHU AKBAR <i class="fa-solid fa-bomb"></i></div>
 </div>
 
-<script src="js/fetchguard.js?v=20261112a"></script>
-<script src="js/session.js?v=20261021a"></script>
-<script src="js/config.js?v=20261111a"></script>
+<script src="js/fetchguard.js?v=20261207a"></script>
+<script src="js/session.js?v=20261203a"></script>
+<script src="js/config.js?v=20261205b"></script>
 <script src="js/utils.js?v=20261017a"></script>
-<script src="js/render.js?v=20261111a"></script>
+<script src="js/render.js?v=20261207a"></script>
 <script src="js/copy.js?v=20261029a"></script>
 <script src="js/zip.js?v=20261030a"></script>
 <script src="js/mathviz.js?v=20261020a"></script>
 <script src="js/study.js?v=20261111a"></script>
 <script src="js/stream.js?v=20261029a"></script>
-<script src="js/commands.js?v=20261030a"></script>
-<script src="js/codedialog.js?v=20261112a"></script>
-<script src="js/auth.js?v=20261112a"></script>
-<script src="js/profile.js?v=20261109a"></script>
-<script src="js/settings.js?v=20261112a"></script>
-<script src="js/ui.js?v=20261111a"></script>
+<script src="js/commands.js?v=20261203a"></script>
+<script src="js/codedialog.js?v=20261125a"></script>
+<script src="js/revoked.js?v=20261207a"></script>
+<script src="js/auth.js?v=20261207a"></script>
+<script src="js/profile.js?v=20261205b"></script>
+<script src="js/settings.js?v=20261207b"></script>
+<script src="js/announcements.js?v=20261120a"></script>
+<script src="js/admin.js?v=20261207a"></script>
+<script src="js/ui.js?v=20261206a"></script>
 <script src="js/sendstate.js?v=20261020a"></script>
-<script src="js/voice-viz.js?v=20261114a"></script>
-<script src="js/chat.js?v=20261114a"></script>
+<script src="js/cursorstate.js?v=20261125a"></script>
+<script src="js/resizegrip.js?v=20261125c"></script>
+<script src="js/voice-viz.js?v=20261111a"></script>
+<script src="js/chat.js?v=20261111a"></script>
 <script src="js/tables.js?v=20261029a"></script>
-<script src="js/easter-eggs.js?v=20261030a"></script>
-<script src="js/glow.js?v=20261018d"></script>
+<script src="js/chatbackground.js?v=20261206a"></script>
+<script src="js/easter-eggs.js?v=20261206a"></script>
+<script src="js/glow.js?v=20261124a"></script>
 <script src="js/reicon.js?v=20261108a"></script>
+<script src="js/floatlabels.js?v=20261205a"></script>
 </body>
 </html>
