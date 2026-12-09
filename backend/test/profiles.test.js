@@ -202,6 +202,29 @@ const SAM = { id: "u1", email: "sam@x.co", phone: "13145550123", user_metadata: 
     assert.strictEqual(await banned.w.agent1102Scores.submit("pacman", 5), false);
     assert.strictEqual(banned.w.localStorage.getItem("agent1102_pending_scores"), null);
   });
+  await t("a second person signing in on a game page that is already open gets their own score sent (the 'already sent' memory is per account)", async () => {
+    const tokenFor = (sub, secs = 3000) => "h." + Buffer.from(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + secs })).toString("base64") + ".s";
+    const alice = tokenFor("alice"), bob = tokenFor("bob");
+    const g = await game({ token: alice, answers: [200] });
+    const scores = () => g.calls.filter(c => c.url === "/pacman-score").map(c => [whoOf(c.body.token), c.body.score]);
+    const whoOf = tk => JSON.parse(Buffer.from(tk.split(".")[1], "base64").toString()).sub;
+    assert.strictEqual(await g.w.agent1102Scores.submit("pacman", 500), true);
+    // Bob signs in (in another tab, or after Alice signed out) while this page stays open; his score is LOWER than Alice's, then equal to it
+    g.w.localStorage.setItem("agent1102_token", bob);
+    assert.strictEqual(await g.w.agent1102Scores.submit("pacman", 300), true);
+    assert.strictEqual(await g.w.agent1102Scores.submit("pacman", 500), true);
+    assert.deepStrictEqual(scores(), [["alice", 500], ["bob", 300], ["bob", 500]], "Bob's scores were posted, with Bob's token");
+    // each account still isn't sent the same score twice
+    await g.w.agent1102Scores.submit("pacman", 400); g.w.localStorage.setItem("agent1102_token", alice); await g.w.agent1102Scores.submit("pacman", 500);
+    assert.strictEqual(scores().length, 3, "repeats are still skipped, for each account");
+    // and a failed send for one account doesn't make the other's score look sent (or lost)
+    const h = await game({ token: alice, answers: [500, 200] });
+    assert.strictEqual(await h.w.agent1102Scores.submit("trex", 90), false, "Alice's send fails");
+    h.w.localStorage.setItem("agent1102_token", bob);
+    assert.strictEqual(await h.w.agent1102Scores.submit("trex", 90), true, "Bob's identical score is still sent");
+    assert.deepStrictEqual(h.calls.filter(c => c.url === "/trex-score").map(c => whoOf(c.body.token)), ["alice", "bob"]);
+    assert.strictEqual(JSON.parse(h.w.localStorage.getItem("agent1102_pending_scores")).trex.sub, "alice", "Alice's unsent score is still remembered for her");
+  });
   await t("both game pages load the sender before the game, and use it", () => {
     assert(/gamescore\.js[\s\S]*pacman\.js/.test(pub("pacman/index.html")));
     assert(/gamescore\.js[\s\S]*index\.js/.test(pub("trex/index.html")));
