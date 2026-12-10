@@ -49,15 +49,11 @@
     const box = document.getElementById("profile-preferred");
     if (box && document.activeElement !== box) box.value = name; // (never overwrite what someone is typing right now)
   }
+  // The primary email: where the app sends its emails (the whole list of emails is in Settings -> Profile, see settings.js)
   function setAccountEmail(email) {
     document.getElementById("profile-email-current").textContent = email || "\u2014";
   }
-  // An email change that is waiting for its confirmation link: shown under the current address
-  function setPendingEmail(email) {
-    document.getElementById("profile-email-pending").hidden = !email;
-    document.getElementById("profile-email-pending-address").textContent = email || "";
-  }
-  function clearAccountDisplay() { setDisplayName(""); setNameParts("", "", ""); setPreferredName(""); setAccountEmail(""); setPendingEmail(""); }
+  function clearAccountDisplay() { setDisplayName(""); setNameParts("", "", ""); setPreferredName(""); setAccountEmail(""); if (window.agent1102Settings && agent1102Settings.forgetEmails) agent1102Settings.forgetEmails(); }
   setDisplayName(localStorage.getItem("agent1102_name"));
 
   // Show the cached picture immediately. (Older versions cached the image itself as base64, so only trust real URLs.)
@@ -74,7 +70,6 @@
       if (profile?.name) { setDisplayName(profile.name); setNameParts(profile.first_name, profile.last_name, profile.name); }
       setPreferredName(profile?.preferred_name || "");
       setAccountEmail(profile?.email || "");
-      setPendingEmail(profile?.pendingEmail || "");
     } catch { /* network error: keep whatever is cached */ }
   }
 

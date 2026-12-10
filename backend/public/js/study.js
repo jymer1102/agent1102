@@ -62,6 +62,42 @@
   }
   const missing = what => el("div", "study-error quiz-missing", `(The ${what} for this question couldn't be shown.)`);
 
+  /* ------------------------- Full screen ------------------------- */
+  // A button that makes a study block fill the whole screen (and back). It uses the browser's own full screen where there is one. Where there
+  // isn't (an iPhone's Safari, or a page shown inside someone else's frame that doesn't allow it) the block is stretched over the page instead.
+  function fullscreenButton(block) {
+    const b = btn("study-full", "fa-expand");
+    b.title = "Full screen"; b.setAttribute("aria-label", "Full screen");
+    let fake = false; // true while the stretched-over-the-page version is on
+    const real = () => document.fullscreenElement === block;
+    const isOn = () => fake || real();
+    function paint() {
+      if (!block.isConnected && !real()) { fake = false; document.removeEventListener("fullscreenchange", paint); document.removeEventListener("keydown", onKey); } // the quiz left the page
+      const on = isOn();
+      block.classList.toggle("study-fullscreen", fake);
+      document.body.classList.toggle("study-fullscreen-open", !!document.querySelector(".study-block.study-fullscreen")); // (other quizzes may be showing too)
+      b.replaceChildren(icon(on ? "fa-compress" : "fa-expand"));
+      const label = on ? "Exit full screen" : "Full screen";
+      b.title = label; b.setAttribute("aria-label", label); b.setAttribute("aria-pressed", String(on));
+    }
+    async function enter() {
+      if (block.requestFullscreen) {
+        try { await block.requestFullscreen(); paint(); return; } catch (_) { /* not allowed here: use the page-sized version */ }
+      }
+      fake = true; paint();
+    }
+    async function leave() {
+      if (real()) { try { await document.exitFullscreen(); } catch (_) { /* already out */ } }
+      fake = false; paint();
+    }
+    b.addEventListener("click", () => (isOn() ? leave() : enter()));
+    // Escape leaves the page-sized version too (the browser handles it for the real one)
+    function onKey(e) { if (e.key === "Escape" && fake) { fake = false; paint(); } }
+    document.addEventListener("fullscreenchange", paint);
+    document.addEventListener("keydown", onKey);
+    return b;
+  }
+
   /* ------------------------------ Quiz ------------------------------ */
   // An option is plain text, or { text, visual } when the choices are pictures ("Which graph shows ...?")
   const asOption = o => isObj(o)
@@ -93,7 +129,9 @@
     const kind = el("span", "study-kind");
     kind.append(icon("fa-clipboard-question"), document.createTextNode(" " + quiz.title));
     const progress = el("span", "study-progress");
-    head.append(kind, progress);
+    const tools = el("span", "study-head-tools");
+    tools.append(progress, fullscreenButton(block));
+    head.append(kind, tools);
     const bar = el("div", "study-bar"); const fill = el("div", "study-bar-fill"); bar.appendChild(fill);
     const body = el("div", "study-body");
     block.append(head, bar, body);

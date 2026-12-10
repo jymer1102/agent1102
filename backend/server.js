@@ -14,6 +14,7 @@ const cors = require("cors");
 const path = require("path");
 const { createClient } = require("@supabase/supabase-js");
 const { createAuth, isBanned } = require("./lib/auth");
+const { publicDetails } = require("./lib/suspension");
 const { isAdmin } = require("./lib/admin");
 const security = require("./lib/security");
 const { createLimiter } = require("./lib/ratelimit");
@@ -23,6 +24,7 @@ const { createProfiles } = require("./lib/profiles");
 const { createSecretBox } = require("./lib/secrets");
 const { createUserSettings } = require("./lib/usersettings");
 const { createDevices } = require("./lib/devices");
+const { createEmails } = require("./lib/emails");
 const groq = require("./lib/groq");
 
 const app = express();
@@ -234,9 +236,10 @@ app.use(express.urlencoded({ limit: "10mb", extended: true }));
 
 // ============================================================
 //  Banned / suspended people
-//  Supabase stops a banned person signing in or refreshing, but a sign-in they already hold keeps working for up to an hour
+//  A suspension is kept on the account (lib/suspension.js) and a sign-in they already hold would keep working for up to an hour
 //  (and Supabase's own endpoints still accept it). So every request that carries a sign-in is checked here, before any route
-//  runs: a banned or suspended account gets a 403 with code "user_banned", and the page signs the person out at once.
+//  runs: a banned or suspended account gets a 403 with code "user_banned" (plus why and for how long, for the "Access revoked" page),
+//  and the page signs the person out at once.
 //  auth.verify is cached for a minute and routes ask for the same user anyway, so this adds no extra calls to Supabase.
 // ============================================================
 const lastRevoke = new Map(); // user id -> when their Supabase sessions were last ended
@@ -255,7 +258,7 @@ app.use(async (req, res, next) => {
   try { user = await auth.verify(token); } catch (_) { return next(); } // can't tell: the route's own check decides
   if (!user || !isBanned(user)) return next();
   revokeSessions(user, token);
-  res.status(403).json({ error: MSG.banned, code: "user_banned" });
+  res.status(403).json({ error: MSG.banned, code: "user_banned", revoked: publicDetails(user) }); // (what the "Access revoked" page shows)
 });
 
 
@@ -279,8 +282,10 @@ const userSettings = createUserSettings({ supabaseAdmin, box: secretBox, ttlMs: 
 // DEVICE_VERIFICATION=off turns it off.
 const devices = createDevices({ supabaseAdmin, enabled: String(process.env.DEVICE_VERIFICATION || "").toLowerCase() !== "off" });
 devices.probe().catch(() => {});
+// More than one email per account (lib/emails.js, supabase/emails.sql): any verified address can be typed at sign-in; the primary one receives the emails.
+const emails = createEmails({ supabase, supabaseAdmin, auth, siteUrl, profiles });
 const ctx = {
-  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, profiles, userSettings, devices, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
+  app, supabase, supabaseAdmin, auth, isBanned, isAdmin, userMeta, profiles, userSettings, devices, emails, siteUrl, MSG, fail, UserError, friendlyAuthError, needUser, L,
   TEXT_MODEL, VISION_MODEL, MAX_IMAGES_PER_REQUEST, SYSTEM_PROMPT, MATH_VISUALS_GUIDE, ROOT,
 };
 // Requests that call the AI run with the person's own AI (their key, and the model they chose) if they saved one; otherwise the shared key, as before.
@@ -305,6 +310,7 @@ require("./routes/chatbackground")(ctx);
 require("./routes/scores")(ctx);
 require("./routes/settings")(ctx);
 require("./routes/authemail")(ctx);
+require("./routes/emails")(ctx);
 require("./routes/chats")(ctx);
 require("./routes/admin")(ctx);
 require("./routes/announcements")(ctx);

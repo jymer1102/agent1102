@@ -4,6 +4,7 @@
 const groq = require("../lib/groq");
 const { toE164, withPlus } = require("../lib/phone");
 const A = require("../lib/admin");
+const S = require("../lib/suspension");
 
 module.exports = function registerAdmin(ctx) {
   const { app, supabaseAdmin, auth, needUser, isAdmin, fail, L, TEXT_MODEL } = ctx;
@@ -120,23 +121,28 @@ module.exports = function registerAdmin(ctx) {
     const target = await findUser(id);
     if (!target) return res.status(404).json({ error: "I couldn't find that account." });
     if (isAdmin(target)) return res.status(400).json({ error: "Admins can't be suspended from here." });
-    const { data, error } = await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: `${sus.hours}h` });
+    // The suspension is kept in app_metadata (with the reason the person will be shown), see lib/suspension.js. Supabase's own ban is
+    // cleared: it would refuse the password before the person could confirm with the emailed code and be told why.
+    const record = S.buildSuspension({ hours: sus.hours, permanent: sus.permanent, reason: (req.body || {}).reason, by: req.user.id });
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "none", app_metadata: { ...(target.app_metadata || {}), suspension: record } });
     if (error) return fail(res, 500, "I couldn't suspend that account. Please try again.", error);
     // the very next thing that person's page asks the server is turned away and signs them out (server.js), so forget what was cached about them
     auth.invalidate(id); usersCache.at = 0;
-    const reason = typeof (req.body || {}).reason === "string" ? req.body.reason.trim().slice(0, 300) : "";
-    await audit(req, sus.permanent ? "ban" : "suspend", id, { hours: sus.hours, permanent: sus.permanent, reason });
-    res.json({ ok: true, ...A.banStatus(data && data.user ? data.user : { banned_until: new Date(Date.now() + sus.hours * 3600 * 1000).toISOString() }) });
+    await audit(req, sus.permanent ? "ban" : "suspend", id, { hours: sus.hours, permanent: sus.permanent, reason: record.reason });
+    res.json({ ok: true, ...A.banStatus({ app_metadata: { suspension: record } }) }); // (what was just stored, so the answer is right whatever Supabase echoes back)
   });
 
   app.post("/admin/users/:id/unban", ...guard, async (req, res) => {
     const id = req.params.id;
     if (!A.isUuid(id)) return res.status(400).json({ error: "That isn't a valid account id." });
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "none" });
+    const target = await findUser(id);
+    if (!target) return res.status(404).json({ error: "I couldn't find that account." });
+    // lifts both kinds: the suspension kept in app_metadata, and Supabase's own ban from before reasons existed
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "none", app_metadata: { ...(target.app_metadata || {}), suspension: null } });
     if (error) return fail(res, 500, "I couldn't lift that suspension. Please try again.", error);
     auth.invalidate(id); usersCache.at = 0;
     await audit(req, "unban", id, {});
-    res.json({ ok: true, status: "active", banned_until: null });
+    res.json({ ok: true, status: "active", banned_until: null, reason: null });
   });
 
   // ---------- notifications to everyone ----------
@@ -222,15 +228,21 @@ module.exports = function registerAdmin(ctx) {
       checks.push(count ? { id: "author", ok: false, label: "Chats record who wrote them", detail: `${count} saved chat(s) have no author yet.`, fix: "backfill-authors", fixLabel: "Fill in authors" }
         : { id: "author", ok: true, label: "Chats record who wrote them", detail: "Every saved chat has an author." });
     }
+    // Phone numbers are optional, and several accounts may share one (they are kept in the profile, not in Supabase's one-per-account phone
+    // column). So the only thing worth flagging is a number someone typed at sign-up that never reached their profile.
     let missingPhones = 0, withPhone = 0;
     try {
-      for (const u of await allUsers(true)) {
-        if (u.phone) { withPhone++; continue; }
-        if (toE164(u.user_metadata && u.user_metadata.phone)) missingPhones++;
+      const users = await allUsers(true);
+      const { data: rows } = await supabaseAdmin.from("profiles").select("id, phone").limit(5000);
+      const saved = new Map((rows || []).map(r => [r.id, r.phone]));
+      for (const u of users) {
+        const typed = toE164(u.user_metadata && u.user_metadata.phone);
+        if (saved.get(u.id) || u.phone) { withPhone++; continue; }
+        if (typed) missingPhones++;
       }
     } catch (_) { /* the account list failing is reported below by the other checks */ }
-    checks.push(missingPhones ? { id: "phones", ok: false, label: "Phone numbers are saved on the account", detail: `${missingPhones} account(s) gave a phone number that is not in Authentication -> Users yet.`, fix: "sync-phones", fixLabel: "Save them now" }
-      : { id: "phones", ok: true, label: "Phone numbers are saved on the account", detail: `${withPhone} account(s) have a phone number saved.` });
+    checks.push(missingPhones ? { id: "phones", ok: false, label: "Phone numbers are saved in profiles", detail: `${missingPhones} account(s) gave a phone number at sign-up that is not in their profile yet.`, fix: "sync-phones", fixLabel: "Save them now" }
+      : { id: "phones", ok: true, label: "Phone numbers are saved in profiles", detail: `${withPhone} account(s) have a phone number saved. (Leaving it blank is fine, and accounts may share a number.)` });
     for (const table of ["announcements", "announcement_dismissals", "admin_audit"]) {
       const { error } = await supabaseAdmin.from(table).select("*", { head: true, count: "exact" }).limit(1);
       checks.push({ id: table, ok: !error, label: `Table ${table}`, detail: error ? "Missing. Run supabase/admin.sql in the Supabase SQL editor." : "Ready." });
@@ -257,20 +269,17 @@ module.exports = function registerAdmin(ctx) {
     res.json({ ok: true, users, chats });
   });
 
-  // Copies the phone number typed at sign-up (user_metadata.phone) into the account's real phone column, and says why when Supabase refuses one.
+  // Copies the phone number typed at sign-up (user_metadata.phone) into the person's profile. It is NOT written to Supabase's own phone column:
+  // that column allows one account per number, and sharing a number between accounts is fine here.
   app.post("/admin/sync-phones", ...guard, async (req, res) => {
     let updated = 0, skipped = 0, tried = 0;
     const failed = [];
     for (const u of await allUsers(true)) {
-      if (u.phone) continue;
       const e164 = toE164(u.user_metadata && u.user_metadata.phone);
-      if (!e164) { skipped++; continue; }
+      if (!e164) { skipped++; continue; } // no number given: nothing to do, and nothing wrong
       if (++tried > 500) break;
-      const { error } = await supabaseAdmin.auth.admin.updateUserById(u.id, { phone: e164 });
-      // The profiles table is the app's own record of the number, so it is saved there (as a COMPLETE row: name, email and phone) even
-      // when Supabase Auth refuses the number (already used by another account, say). Before, a refused number was not saved anywhere.
-      await ctx.profiles.ensure(u, { phone: e164 }).catch(() => {});
-      if (error) { failed.push({ email: u.email || u.id.slice(0, 8), reason: String(error.message || "refused").slice(0, 140) }); continue; }
+      const err = await ctx.profiles.ensure(u, { phone: e164 }).catch(e => e);
+      if (err) { failed.push({ email: u.email || u.id.slice(0, 8), reason: String(err.message || "could not be saved").slice(0, 140) }); continue; }
       updated++;
     }
     usersCache.at = 0;

@@ -876,6 +876,39 @@ document.addEventListener("DOMContentLoaded", () => {
     return { cmd, material };
   }
 
+  // ---- "How many questions?" ----
+  // Remembers what the quiz is about, shows the question with a few quick numbers, and waits. The next thing that is a number (typed, or tapped)
+  // builds the quiz; anything else means they moved on. (Only for the chat it was asked in.)
+  let quizAsk = null; // { cmd, material, images, chatId }
+  const QUIZ_SIZES = [5, 10, 15, 20, 30];
+  function askQuizSize(cmd, material, images) {
+    quizAsk = { cmd, material, images, chatId: currentChatId };
+    const about = cmd.topic ? ` on **${cmd.topic.replace(/[*_`]/g, "")}**` : "";
+    const text = `How many questions would you like in your quiz${about}? Tap a number below, or type any number (up to 50).`;
+    const ai = addMsg("ai", text);
+    history.push({ role: "assistant", content: text });
+    const chips = document.createElement("div");
+    chips.className = "quiz-count-chips";
+    QUIZ_SIZES.forEach(n => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = String(n); b.setAttribute("aria-label", `${n} questions`);
+      b.addEventListener("click", () => { if (!sending) chooseQuizSize(n); });
+      chips.appendChild(b);
+    });
+    if (ai) ai.appendChild(chips);
+    if (typeof saveCurrentChat === "function") saveCurrentChat();
+  }
+  // Builds the quiz that was waiting for its size. The person's choice shows as a normal "/quiz 10 topic" message, so "Try again" works on it.
+  async function chooseQuizSize(n) {
+    const ask = quizAsk;
+    if (!ask || ask.chatId !== currentChatId) { quizAsk = null; return; }
+    quizAsk = null;
+    document.querySelectorAll(".quiz-count-chips").forEach(c => c.remove());
+    sending = true; btn.disabled = true;
+    try { await runStudy({ ...ask.cmd, count: n }, { material: ask.material, images: ask.images, hidePhotos: true }); }
+    finally { sending = false; btn.disabled = false; }
+  }
+
   async function runStudy(cmd, opts) {
     opts = opts || {};
     let images = opts.images || []; // data: URLs of photos of paper/notes
@@ -893,8 +926,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const hasSource = !!(cmd.topic || material.trim() || images.length);
 
     if (!opts.skipUser) {
-      const shown = opts.modelText || `/${cmd.mode} ${cmd.topic}`.trim();
-      const sent = usedEarlier ? [] : images;
+      const shown = opts.modelText || `/${cmd.mode} ${cmd.count ? cmd.count + " " : ""}${cmd.topic}`.trim();
+      const sent = usedEarlier || opts.hidePhotos ? [] : images;
       addMsg("user", shown, sent);
       history.push({ role: "user", content: sent.length
         ? [...sent.map(url => ({ type: "image_url", image_url: { url } })), { type: "text", text: shown }]
@@ -909,6 +942,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (typeof saveCurrentChat === "function") saveCurrentChat();
       return;
     }
+
+    // A quiz with no size given: ask how many questions first (tap a number, or type one), then build it
+    if (cmd.mode === "quiz" && !cmd.count && !opts.skipAsk) { askQuizSize(cmd, material, images); return; }
 
     const thinking = addThinking(images.length ? `Reading your ${images.length > 1 ? "photos" : "photo"}...` : usedEarlier ? "Reading your file..." : STUDY_LABEL[cmd.mode]);
     if (images.length) setTimeout(() => { if (thinking.wrap.isConnected) thinking.setLabel(STUDY_LABEL[cmd.mode]); }, 6000);
@@ -1022,6 +1058,12 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       // 0a) /memory, /remember, /forget and /style moved into Settings -> AI: say so (shown in the chat, never sent to the AI)
       if (!hasImage && !files.length && agent1102Settings.isMovedCommand(typed)) { agent1102Settings.explainMovedCommand(typed); return; }
+      // 0-) A quiz is waiting to hear how many questions: a number answers it, anything else means they moved on
+      if (quizAsk) {
+        const n = !hasImage && !files.length ? agent1102Commands.parseCountReply(typed) : null;
+        if (n && quizAsk.chatId === currentChatId) { input.value = ""; sending = false; btn.disabled = false; await chooseQuizSize(n); return; }
+        quizAsk = null; document.querySelectorAll(".quiz-count-chips").forEach(c => c.remove());
+      }
       // 0) Slash commands: /help and the study modes (/learn, /quiz, /flashcards)
       if (!hasImage && !files.length && agent1102Commands.isHelp(typed)) { await runHelp(typed); return; }
       const graphReq = !hasImage && !files.length ? agent1102Commands.parseGraph(typed) : null;

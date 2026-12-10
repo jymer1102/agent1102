@@ -183,32 +183,109 @@ const openSettings = async (app, page) => {
     app.w.localStorage.removeItem("agent1102_name"); app.w.localStorage.removeItem("agent1102_preferred");
     assert(/^Hi! I'm agent1102/.test(greet()), "neither: just Hi");
   }));
-  await t("email and password changes never use the old instant route: they go through the confirmation emails", () => withApp({ routes: {
-    "/auth/update": () => ok({ success: true }),
-    "/auth/email/change": b => ok({ pendingEmail: b.email, currentEmail: "a@b.c" }),
+  const EMAILS = () => [{ id: "e1", email: "a@b.c", verified: true, primary: true }, { id: "e2", email: "alt@x.co", verified: true, primary: false }, { id: "e3", email: "new@x.co", verified: false, primary: false }];
+  const typeCode = (app, code) => { [...code].forEach((d, i) => { const box = app.w.document.querySelectorAll("#code-dialog .code-digit")[i]; box.value = d; box.dispatchEvent(new app.w.Event("input", { bubbles: true })); }); };
+  const rows = app => [...app.w.document.querySelectorAll("#email-list .email-row")].map(r => ({ email: txt(r.querySelector(".email-address")), tags: [...r.querySelectorAll(".email-tag")].map(x => txt(x)), buttons: [...r.querySelectorAll("button")].map(x => txt(x)) }));
+  const clickRow = (app, email, label) => { const r = [...app.w.document.querySelectorAll("#email-list .email-row")].find(x => txt(x.querySelector(".email-address")) === email); [...r.querySelectorAll("button")].find(x => txt(x) === label).click(); };
+
+  console.log("\nProfile: several emails");
+  await t("each email shows whether it is the primary one and whether it is verified, with only the actions that make sense; the primary one is the address emails go to", () => withApp({ routes: { "/auth/emails": () => ok({ emails: EMAILS(), max: 5 }) } }, async app => {
+    await openSettings(app);
+    assert.deepStrictEqual(rows(app), [
+      { email: "a@b.c", tags: ["Primary", "Verified"], buttons: [] },
+      { email: "alt@x.co", tags: ["Verified"], buttons: ["Make primary", "Remove"] },
+      { email: "new@x.co", tags: ["Not verified"], buttons: ["Verify", "Remove"] },
+    ]);
+    assert.strictEqual(txt(app.$("#profile-email-current")), "a@b.c");
+    assert(!app.w.document.querySelector("#profile-email, #save-email, #profile-email-pending"), "the old change-email boxes are gone");
+  }));
+  await t("an address is shown as text, never as markup", () => withApp({ routes: { "/auth/emails": () => ok({ emails: [{ id: "x", email: "<img src=x onerror=alert(1)>@x.co", verified: true, primary: true }], max: 5 }) } }, async app => {
+    await openSettings(app);
+    assert.strictEqual(app.w.document.querySelectorAll("#email-list img").length, 0); assert(txt(app.$("#email-list")).includes("<img src=x onerror=alert(1)>@x.co"));
+  }));
+  await t("Add email sends the address, opens the code window for it, and the right code verifies it (the row turns Verified, a green message says so)", () => withApp({ routes: {
+    "/auth/emails": (b, o) => ok({ emails: EMAILS().slice(0, 1), max: 5 }),
+    "/auth/emails/add": b => ok({ ok: true, email: b.email, emails: [...EMAILS().slice(0, 1), { id: "e9", email: b.email, verified: false, primary: false }] }),
+    "/auth/emails/verify": b => ok({ ok: true, emails: [...EMAILS().slice(0, 1), { id: "e9", email: b.email, verified: true, primary: false }] }),
+  } }, async app => {
+    await openSettings(app);
+    app.$("#email-add-input").value = "  Fresh@X.co "; app.$("#email-add").click(); await app.sleep(60);
+    assert.deepStrictEqual(callsTo(app, "/auth/emails/add").map(c => c.body), [{ email: "Fresh@X.co" }]);
+    assert(app.$("#code-dialog") && /Fresh@X\.co|fresh@x\.co/i.test(txt(app.$("#code-dialog"))), "the code window opened for that address");
+    assert.strictEqual(app.$("#email-add-input").value, "", "the box is emptied");
+    typeCode(app, "123456"); await app.sleep(80);
+    assert.deepStrictEqual(callsTo(app, "/auth/emails/verify").map(c => c.body), [{ email: "Fresh@X.co", code: "123456" }]);
+    assert.deepStrictEqual(rows(app).map(r => [r.email, r.tags.join("+")]), [["a@b.c", "Primary+Verified"], ["Fresh@X.co", "Verified"]]);
+    assert(app.$("#profile-msg").classList.contains("ok") && /verified/i.test(txt(app.$("#profile-msg"))));
+  }));
+  await t("a refused address shows the reason in red and opens no code window; an empty box sends nothing", () => withApp({ routes: { "/auth/emails": () => ok({ emails: EMAILS(), max: 5 }), "/auth/emails/add": () => bad(409, "That email can't be added. It may already belong to another account.") } }, async app => {
+    await openSettings(app);
+    app.$("#email-add").click(); await app.sleep(20); assert.strictEqual(callsTo(app, "/auth/emails/add").length, 0); assert(app.$("#profile-msg").classList.contains("err"));
+    app.$("#email-add-input").value = "taken@x.co"; app.$("#email-add").click(); await app.sleep(60);
+    assert(/can't be added/.test(txt(app.$("#profile-msg"))) && app.$("#profile-msg").classList.contains("err"));
+    assert(!app.$("#code-dialog") || !app.$("#code-dialog").classList.contains("open"), "no code window");
+  }));
+  await t("Verify on a waiting address sends a fresh code and opens the window; Make primary and Remove call the server and redraw the list", () => withApp({ routes: {
+    "/auth/emails": () => ok({ emails: EMAILS(), max: 5 }),
+    "/auth/emails/add": b => ok({ ok: true, email: b.email, emails: EMAILS() }),
+    "/auth/emails/primary": b => ok({ ok: true, primary: "alt@x.co", emails: [{ id: "e1", email: "a@b.c", verified: true, primary: false }, { id: "e2", email: "alt@x.co", verified: true, primary: true }, { id: "e3", email: "new@x.co", verified: false, primary: false }] }),
+    "/auth/emails/e3": () => ok({ ok: true, emails: EMAILS().slice(0, 2) }),
+  } }, async app => {
+    await openSettings(app);
+    clickRow(app, "new@x.co", "Verify"); await app.sleep(60);
+    assert.deepStrictEqual(callsTo(app, "/auth/emails/add").map(c => c.body), [{ email: "new@x.co" }]);
+    app.$("#code-dialog-cancel").click(); // close the window without a code
+    clickRow(app, "alt@x.co", "Make primary"); await app.sleep(60);
+    assert.deepStrictEqual(callsTo(app, "/auth/emails/primary").map(c => c.body), [{ id: "e2" }]);
+    assert.strictEqual(txt(app.$("#profile-email-current")), "alt@x.co"); assert.deepStrictEqual(rows(app)[1].tags, ["Primary", "Verified"]);
+    clickRow(app, "new@x.co", "Remove"); await app.sleep(60);
+    assert.strictEqual(callsTo(app, "/auth/emails/e3", "DELETE").length, 1); assert.strictEqual(rows(app).length, 2);
+  }));
+  await t("if the server says emails aren't set up yet, Settings says what to do and the Add button is off", () => withApp({ routes: { "/auth/emails": () => bad(503, "Adding more emails isn't set up on this server yet. The site owner needs to run supabase/emails.sql once.") } }, async app => {
+    await openSettings(app);
+    assert(/emails\.sql/.test(txt(app.$("#profile-msg")))); assert.strictEqual(app.$("#email-add").disabled, true);
+  }));
+
+  console.log("\nProfile: Change password");
+  await t("only the Change password button shows at first; pressing it opens the three boxes with Save and Cancel; Cancel clears and closes them again", () => withApp({}, async app => {
+    await openSettings(app);
+    assert(app.$("#password-form").hidden && !app.$("#password-open").hidden, "just the button");
+    app.$("#password-open").click();
+    assert(!app.$("#password-form").hidden && app.$("#password-open").hidden, "the boxes are open");
+    for (const id of ["#profile-password-current", "#profile-password", "#profile-password-confirm", "#save-password", "#cancel-password"]) assert(app.$(id), id);
+    app.$("#profile-password").value = "typed"; app.$("#cancel-password").click();
+    assert(app.$("#password-form").hidden && !app.$("#password-open").hidden && app.$("#profile-password").value === "", "closed and emptied");
+    app.$("#password-open").click(); app.$("#password-form").dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert(app.$("#password-form").hidden, "Escape closes the boxes");
+    assert(app.$("#settings-modal").classList.contains("open"), "...but not the whole Settings window");
+  }));
+  await t("closing Settings and opening it again starts with just the button", () => withApp({}, async app => {
+    await openSettings(app); app.$("#password-open").click(); app.$("#profile-password").value = "abc";
+    app.$("#settings-close").click(); await openSettings(app);
+    assert(app.$("#password-form").hidden && app.$("#profile-password").value === "");
+  }));
+  await t("the password change goes through the emailed code, and the boxes close again afterwards", () => withApp({ routes: {
     "/auth/password/code": () => ok({ ok: true, sentTo: "a*@b.c" }),
     "/auth/password": () => ok({ ok: true }),
   } }, async app => {
     await openSettings(app);
-    app.$("#profile-email").value = "new@x.co"; app.$("#save-email").click(); await app.sleep(40);
+    app.$("#password-open").click();
     app.$("#profile-password").value = "hunter22!"; app.$("#profile-password-confirm").value = "hunter22!"; app.$("#save-password").click(); await app.sleep(40);
-    // the code is typed into the full-screen window (six boxes); the sixth digit sends it
-    [..."123456"].forEach((d, i) => { const box = app.w.document.querySelectorAll("#code-dialog .code-digit")[i]; box.value = d; box.dispatchEvent(new app.w.Event("input", { bubbles: true })); });
-    await app.sleep(40);
-    assert.deepStrictEqual(callsTo(app, "/auth/email/change").map(c => c.body), [{ email: "new@x.co" }]);
+    typeCode(app, "123456"); await app.sleep(60);
     assert.strictEqual(callsTo(app, "/auth/password/code").length, 1);
     assert.deepStrictEqual(callsTo(app, "/auth/password").map(c => c.body), [{ password: "hunter22!", confirmPassword: "hunter22!", deviceToken: callsTo(app, "/auth/password")[0].body.deviceToken, trustDevice: true, code: "123456" }]);
     assert.strictEqual(callsTo(app, "/auth/update").length, 0, "/auth/update is only for the name now");
+    assert(app.$("#password-form").hidden && !app.$("#password-open").hidden, "back to just the button");
   }));
-  await t("empty boxes and server errors show a message in red; nothing is sent for empty ones", () => withApp({ routes: { "/auth/email/change": () => bad(400, "That email address doesn't look right.") } }, async app => {
+  await t("empty boxes and server errors show a message in red; nothing is sent for empty ones", () => withApp({ routes: { "/auth/password/code": () => bad(400, "That password is too weak.") } }, async app => {
     await openSettings(app);
     app.$("#profile-name-show").click(); app.$("#profile-first").value = "Sam"; app.$("#profile-last").value = ""; app.$("#save-name").click();
-    app.$("#save-email").click(); app.$("#save-password").click(); await app.sleep(20);
-    for (const p of ["/auth/update", "/auth/email/change", "/auth/password/code", "/auth/password"]) assert.strictEqual(callsTo(app, p).length, 0, p);
+    app.$("#password-open").click(); app.$("#save-password").click(); await app.sleep(20);
+    for (const p of ["/auth/update", "/auth/password/code", "/auth/password"]) assert.strictEqual(callsTo(app, p).length, 0, p);
     assert(app.$("#profile-msg").classList.contains("err"));
-    app.$("#profile-email").value = "nope"; app.$("#save-email").click(); await app.sleep(40);
-    assert.strictEqual(txt(app.$("#profile-msg")), "That email address doesn't look right.");
-    assert(app.$("#profile-msg").classList.contains("err"));
+    app.$("#profile-password").value = "abcdefgh"; app.$("#profile-password-confirm").value = "abcdefgh"; app.$("#save-password").click(); await app.sleep(40);
+    assert.strictEqual(txt(app.$("#profile-msg")), "That password is too weak."); assert(app.$("#profile-msg").classList.contains("err"));
+    assert(!app.$("#password-form").hidden, "the boxes stay open so it can be fixed");
   }));
 
   console.log("\nAI page");

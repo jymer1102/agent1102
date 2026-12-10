@@ -45,7 +45,7 @@ const groqServer = http.createServer((req, res) => {
       content = JSON.stringify({ add: /nursing/.test(said) ? [{ kind: "fact", content: "Is studying nursing at KU" }] : /robot/.test(said) ? [{ kind: "project", content: "Is building a robot" }] : [], forget: [] });
     }
     else if (/automatic checker found problems/.test(lastText)) content = groqMode === "unfixable" ? "```python\ndef f(x)\n    return x\n```" : "Fixed:\n```python\ndef f(x):\n    return x\n```";
-    else if (/You write multiple-choice quizzes/.test(sys)) content = quizReply;
+    else if (/You write multiple-choice quizzes/.test(sys)) content = typeof quizReply === "function" ? quizReply(sys) : quizReply;
     else if (/BADPY/.test(lastText)) content = "Here:\n```python\ndef f(x)\n    return x\n```";
     else content = "Hello there, friend. This streams in pieces.";
     if (body.stream) {
@@ -95,6 +95,20 @@ const deviceRows = []; let deviceTableMissing = false, otpMode = "ok", signupAut
 let unconfirmedLogin = false, recoverMode = "ok", reauthCode = "123456", passwordNeedsCode = true, emailChangeAppliesAtOnce = false;
 const bgRows = {}, bgFiles = {}, bgWrites = [], bgPatches = [], bucketCalls = []; // chat backgrounds: the table, the files in the bucket (path -> { type, bytes }), what was written
 let bgTableMissing = false, bgDbError = false;
+// more than one email per account (supabase/emails.sql): the user_emails table, the accounts Supabase's admin list knows, and the throwaway account its code email creates
+const emailRows = []; let emailTableMissing = false, verifyUser = null, adminList = [], probeDeletes = [];
+const PROBE_ID = "77777777-7777-4777-8777-777777777777";
+const rowMatches = (row, params) => { // PostgREST filters: col=eq.v, col=neq.v, col=in.(a,b), col=is.null
+  for (const [k, v] of params) {
+    if (["select", "order", "limit", "on_conflict"].includes(k)) continue;
+    const [op, ...rest] = v.split("."); const val = rest.join(".");
+    const have = String(row[k]);
+    if (op === "eq" && have !== val) return false;
+    if (op === "neq" && have === val) return false;
+    if (op === "in" && !val.replace(/[()]/g, "").split(",").includes(have)) return false;
+  }
+  return true;
+};
 const sbServer = http.createServer((req, res) => {
   let raw = ""; const chunks = []; req.on("data", d => { raw += d; chunks.push(d); }); req.on("end", () => {
     const bytes = Buffer.concat(chunks);
@@ -102,6 +116,7 @@ const sbServer = http.createServer((req, res) => {
     const json = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     const bearer = (req.headers.authorization || "").split(" ")[1];
     if (url.pathname === "/auth/v1/token") {
+      authCalls.push({ what: "password", body: (() => { try { return JSON.parse(raw || "{}"); } catch (_) { return {}; } })() });
       if (tokenMode === "banned") return json(403, { code: 403, error_code: "user_banned", msg: "User is banned" });
       if (tokenMode === "ok") return json(200, { access_token: TOKEN, refresh_token: "rt-fresh", expires_in: 3600, token_type: "bearer", user: { ...USER, banned_until: bannedUntil } });
       return unconfirmedLogin ? json(400, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" }) : json(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
@@ -110,7 +125,7 @@ const sbServer = http.createServer((req, res) => {
       const b = JSON.parse(raw || "{}"); authCalls.push({ what: "verify", body: b });
       if (verifyBanned) return json(403, { code: 403, error_code: "user_banned", msg: "User is banned" });
       if (b.token !== verifyCode) return json(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
-      return json(200, { access_token: TOKEN, refresh_token: "rt-from-code", expires_in: 3600, token_type: "bearer", user: { ...USER, email: b.email } });
+      return json(200, { access_token: verifyUser ? "probe-token" : TOKEN, refresh_token: "rt-from-code", expires_in: 3600, token_type: "bearer", user: verifyUser || { ...USER, email: b.email } });
     }
     if (url.pathname === "/auth/v1/signup") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "signup", redirect: url.searchParams.get("redirect_to"), body: b }); return json(200, { id: "22222222-2222-4222-8222-222222222222", aud: "authenticated", email: b.email, user_metadata: b.data || {}, identities: signupExisting ? [] : [{}], ...(signupAutoConfirm ? { access_token: TOKEN, refresh_token: "rt-signup", expires_in: 3600, token_type: "bearer", user: { id: "22222222-2222-4222-8222-222222222222", email: b.email, user_metadata: b.data || {} } } : {}) }); }
     if (url.pathname === "/auth/v1/recover") { const b = JSON.parse(raw || "{}"); authCalls.push({ what: "recover", redirect: url.searchParams.get("redirect_to"), body: b }); return recoverMode === "ratelimit" ? json(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "email rate limit exceeded" }) : recoverMode === "error" ? json(500, { msg: "boom" }) : json(200, {}); }
@@ -150,7 +165,19 @@ const sbServer = http.createServer((req, res) => {
     }
     if (url.pathname === "/auth/v1/user") return bearer === TOKEN && !deletedUser ? json(200, { ...USER, banned_until: bannedUntil }) : json(401, { message: "bad jwt" });
     if (url.pathname === "/auth/v1/logout") { authCalls.push({ what: "logout", scope: url.searchParams.get("scope"), bearer }); res.writeHead(204); return res.end(); }
-    if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "DELETE") { userDeletes++; deletedUser = true; return json(200, {}); }
+    if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "DELETE") { if (url.pathname.endsWith(PROBE_ID)) { probeDeletes.push(PROBE_ID); return json(200, {}); } userDeletes++; deletedUser = true; return json(200, {}); }
+    if (url.pathname === "/rest/v1/user_emails") {
+      if (emailTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.user_emails' in the schema cache" });
+      const params = [...url.searchParams.entries()];
+      if (req.method === "GET") { let rows = emailRows.filter(r => rowMatches(r, params)); const lim = parseInt(url.searchParams.get("limit"), 10); if (lim) rows = rows.slice(0, lim); return json(200, rows); }
+      if (req.method === "POST") {
+        const b = JSON.parse(raw);
+        if (emailRows.some(r => r.user_id === b.user_id && r.email === b.email) || (b.verified && emailRows.some(r => r.email === b.email && r.verified))) return json(409, { code: "23505", message: "duplicate key value violates unique constraint" });
+        emailRows.push({ id: "e" + (emailRows.length + 1) + "-0000-4000-8000-000000000000", added_at: new Date().toISOString(), verified_at: null, verified: false, is_primary: false, ...b }); res.writeHead(201); return res.end();
+      }
+      if (req.method === "PATCH") { const b = JSON.parse(raw); const hit = emailRows.filter(r => rowMatches(r, params)); if (b.verified && hit.some(h => emailRows.some(r => r !== h && r.email === h.email && r.verified))) return json(409, { code: "23505", message: "duplicate key value violates unique constraint" }); hit.forEach(r => Object.assign(r, b)); res.writeHead(204); return res.end(); }
+      if (req.method === "DELETE") { for (const r of emailRows.filter(r => rowMatches(r, params))) emailRows.splice(emailRows.indexOf(r), 1); res.writeHead(204); return res.end(); }
+    }
     if (url.pathname === "/rest/v1/profiles") { if (req.method === "GET") return json(200, profileRow ? [profileRow] : []); if (raw) profileWrites.push({ method: req.method, body: JSON.parse(raw) }); res.writeHead(201); return res.end(); }
     if (url.pathname === "/rest/v1/user_settings") {
       if (settingsTableMissing) return json(404, { code: "PGRST205", message: "Could not find the table 'public.user_settings' in the schema cache" });
@@ -180,7 +207,7 @@ const sbServer = http.createServer((req, res) => {
     }
     if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "GET") return json(200, USER); // getUserById: the server reads the current metadata before changing it
     if (url.pathname.startsWith("/auth/v1/admin/users/") && req.method === "PUT") { const b = JSON.parse(raw); if (b.phone) { if (b.phone === takenPhone) return json(422, { code: 422, error_code: "phone_exists", msg: "Phone number already registered by another user" }); phoneWrites.push({ id: url.pathname.split("/").pop(), phone: b.phone }); return json(200, { ...USER, phone: b.phone.replace(/\D/g, "") }); } adminUpdates.push(b); USER.user_metadata = b.user_metadata || USER.user_metadata; return json(200, USER); }
-    if (url.pathname === "/auth/v1/admin/users") return json(200, { users: [] });
+    if (url.pathname === "/auth/v1/admin/users") return json(200, { users: adminList.filter(u => !url.searchParams.get("filter") || String(u.email).includes(url.searchParams.get("filter"))) });
     if (url.pathname === "/storage/v1/bucket") { try { bucketCalls.push(JSON.parse(raw)); } catch (_) {} return json(200, {}); }
     if (url.pathname.startsWith("/storage/v1/object/chat-backgrounds/") && req.method === "POST") { // an upload
       const key = decodeURIComponent(url.pathname.slice("/storage/v1/object/chat-backgrounds/".length));
@@ -206,6 +233,7 @@ const sbServer = http.createServer((req, res) => {
       if (bgDbError) return json(500, { code: "XX000", message: "boom" });
       if (req.method === "POST") { const b = JSON.parse(raw); bgWrites.push({ body: b, prefer: req.headers.prefer || "", query: url.search }); bgRows[b.user_id] = { ...(bgRows[b.user_id] || {}), ...b }; res.writeHead(201); return res.end(); }
       if (req.method === "PATCH") { bgPatches.push({ query: url.search, body: JSON.parse(raw) }); res.writeHead(204); return res.end(); }
+      if (req.method === "DELETE") { delete bgRows[uid]; res.writeHead(204); return res.end(); }
     }
     if (url.pathname === "/rest/v1/chats") {
       const match = row => [...url.searchParams].every(([k, v]) => !/^(eq|neq)\./.test(v) || (v.startsWith("eq.") ? String(row[k]) === v.slice(3) : String(row[k]) !== v.slice(4)));
@@ -514,7 +542,8 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert(/script-src 'self' https:\/\/cdn\.jsdelivr\.net(;|$)/.test(csp), csp);
     assert(!/script-src[^;]*unsafe-inline/.test(csp));
     assert.strictEqual(r.headers.get("x-content-type-options"), "nosniff");
-    assert.strictEqual(r.headers.get("x-frame-options"), "SAMEORIGIN");
+    assert(/frame-ancestors \*(;|$)/.test(csp), "other sites may embed the page: " + csp);
+    assert.strictEqual(r.headers.get("x-frame-options"), null, "X-Frame-Options would block the embedding");
     assert(r.headers.get("referrer-policy"));
     const page = await fetch(BASE + "/");
     assert((page.headers.get("content-security-policy") || "").includes("object-src 'none'"), "the page itself is covered too");
@@ -681,12 +710,38 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     tokenMode = "invalid";
     const w = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "wrong-one" } }); assert.strictEqual(w.status, 400); assert(!(await w.json()).code);
   });
-  await t("if Supabase lets a banned account sign in anyway, the server still refuses and ends the session", async () => {
+  await t("a suspended account that gets the password right is NOT told yet: it must type the emailed code first, and the sign-in it was given is ended", async () => {
     tokenMode = "ok"; bannedUntil = FUTURE(); const before = authCalls.length;
     const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); const j = await r.json();
-    assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert(!j.session && !j.access_token);
-    await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout" && c.scope === "global"));
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.needsDeviceVerification, true, "the code is asked for, even from a browser it knows");
+    assert(!j.session && !j.access_token && !j.revoked && !j.code, "nothing about the suspension is shown before the code is right");
+    await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout"), "the session Supabase gave is ended");
+    assert(authCalls.slice(before).some(c => c.what === "otp"), "the code was emailed");
     tokenMode = "invalid"; bannedUntil = null;
+  });
+  await t("after the right code, a suspended account is told whether it is suspended or banned, until when, and why (not signed in)", async () => {
+    const stamp = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
+    USER.app_metadata = { ...(USER.app_metadata || {}), suspension: { until: stamp, permanent: false, reason: "Spamming other people", since: new Date().toISOString() } };
+    const before = authCalls.length;
+    try {
+      const r = await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login", deviceToken: DEVICE } }); const j = await r.json();
+      assert.strictEqual(r.status, 403); assert.strictEqual(j.code, "user_banned"); assert(!j.session && !j.access_token);
+      assert.deepStrictEqual([j.revoked.status, j.revoked.permanent, j.revoked.until, j.revoked.reason], ["suspended", false, stamp, "Spamming other people"]);
+      await sleep(80); assert(authCalls.slice(before).some(c => c.what === "logout" && c.scope === "global"), "its sessions are ended");
+      USER.app_metadata.suspension = { until: stamp, permanent: true, reason: "" };
+      const forGood = await (await send("POST", "/auth/verify-code", { body: { email: "a@b.c", code: "123456", type: "login", deviceToken: DEVICE } })).json();
+      assert.deepStrictEqual([forGood.revoked.status, forGood.revoked.permanent, forGood.revoked.until, forGood.revoked.reason], ["banned", true, null, ""]);
+    } finally { delete USER.app_metadata.suspension; }
+  });
+  await t("a sign-in the person already holds is turned away with the same details, and a wrong password still just says wrong password", async () => {
+    USER.app_metadata = { ...(USER.app_metadata || {}), suspension: { until: new Date(Date.now() + 3600e3).toISOString(), reason: "Testing" } }; await waitForCache();
+    try {
+      const r = await send("GET", "/auth/session", { token: TOKEN }); const j = await r.json();
+      assert.strictEqual(r.status, 403); assert.strictEqual(j.revoked.reason, "Testing"); assert.strictEqual(j.revoked.status, "suspended");
+    } finally { delete USER.app_metadata.suspension; await waitForCache(); }
+    assert.strictEqual((await send("GET", "/auth/session", { token: TOKEN })).status, 200, "lifted: works again");
+    tokenMode = "invalid"; const bad = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "wrongwrong1" } });
+    assert.strictEqual(bad.status, 400); assert(!(await bad.json()).revoked);
   });
   await t("refreshing a banned account's session says 'banned' (not just 'session expired'); other refresh failures are unchanged", async () => {
     tokenMode = "banned";
@@ -699,21 +754,22 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
   });
   await waitForCache();
 
-  console.log("\nphone numbers reach auth.users");
-  await t("sign-up writes the phone to auth.users.phone (E.164, via the admin API) and the profile, and sends E.164 in the metadata too", async () => {
+  console.log("\nphone numbers: optional, and several accounts may share one (they live in the profile, not in auth.users.phone)");
+  await t("sign-up saves the phone (E.164) in the profile and the sign-up details, and never in auth.users.phone (that column allows one account per number)", async () => {
     phoneWrites.length = 0; profileWrites.length = 0;
     const before = authCalls.filter(c => c.what === "signup").length;
     const r = await send("POST", "/auth/signup", { body: { email: "phone@x.co", password: "longenough1", confirmPassword: "longenough1", name: "Pia", phone: "(314) 555-0123" } });
     assert.strictEqual(r.status, 200);
     assert.strictEqual(lastOf("signup").body.data.phone, "+13145550123", "metadata carries the clean number");
-    assert.deepStrictEqual(phoneWrites, [{ id: "22222222-2222-4222-8222-222222222222", phone: "+13145550123" }], "auth.users.phone was set");
+    assert.deepStrictEqual(phoneWrites, [], "auth.users.phone is left alone");
     const prof = profileWrites.find(w => w.body.phone); assert(prof && prof.body.phone === "+13145550123" && prof.body.name === "Pia", "profile has it too");
   });
   await t("numbers are accepted in common spellings and turned into one form", async () => {
     for (const [typed, saved] of [["+44 20 7946 0958", "+442079460958"], ["314.555.0199", "+13145550199"], ["1 314 555 0188", "+13145550188"], ["0044 20 7946 0001", "+442079460001"]]) {
-      phoneWrites.length = 0;
+      profileWrites.length = 0;
       await send("POST", "/auth/signup", { body: { email: "p2@x.co", password: "longenough1", confirmPassword: "longenough1", name: "P", phone: typed } });
-      assert.strictEqual(phoneWrites[0] && phoneWrites[0].phone, saved, typed);
+      assert.strictEqual(lastOf("signup").body.data.phone, saved, typed);
+      assert(profileWrites.some(w => w.body.phone === saved), "profile has " + saved);
     }
   });
   await t("a phone number that can't be real is refused up front, with nothing sent to Supabase", async () => {
@@ -728,6 +784,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     phoneWrites.length = 0;
     for (const phone of [undefined, "", "   "]) {
       const r = await send("POST", "/auth/signup", { body: { email: "nophone@x.co", password: "longenough1", confirmPassword: "longenough1", name: "N", phone } }); assert.strictEqual(r.status, 200);
+      const j = await r.json(); assert(!j.error && !j.warning, "no phone typed is not a problem: " + JSON.stringify(j));
     }
     assert.strictEqual(phoneWrites.length, 0); assert.strictEqual(lastOf("signup").body.data.phone, undefined);
   });
@@ -793,20 +850,108 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     signupExisting = false;
     assert.strictEqual(r.status, 200); assert.strictEqual(phoneWrites.length, 0);
   });
-  await t("a number another account already has is refused by Supabase: sign-up still works, the number stays in the profile", async () => {
-    takenPhone = "+13145550177"; phoneWrites.length = 0; profileWrites.length = 0;
-    const r = await send("POST", "/auth/signup", { body: { email: "dup@x.co", password: "longenough1", confirmPassword: "longenough1", name: "D", phone: "314-555-0177" } });
-    takenPhone = null;
-    assert.strictEqual(r.status, 200); assert.strictEqual(phoneWrites.length, 0);
+  await t("two accounts with the same number is fine: both sign up with no error, and both keep the number in their profile", async () => {
+    phoneWrites.length = 0; profileWrites.length = 0;
+    for (const email of ["share1@x.co", "share2@x.co"]) {
+      const r = await send("POST", "/auth/signup", { body: { email, password: "longenough1", confirmPassword: "longenough1", name: "D", phone: "314-555-0177" } });
+      assert.strictEqual(r.status, 200, email); const j = await r.json(); assert(!j.error && !j.warning, JSON.stringify(j));
+    }
+    assert.strictEqual(phoneWrites.length, 0); assert.strictEqual(profileWrites.filter(w => w.body.phone === "+13145550177").length, 2);
   });
-  await t("accounts made before this existed: the number in their sign-up details is copied to auth.users.phone when they next sign in (once)", async () => {
-    phoneWrites.length = 0; USER.user_metadata = { name: "Sam", phone: "+1 (555) 010-9999" }; tokenMode = "ok";
-    const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); assert.strictEqual(r.status, 200);
-    await sleep(150);
-    assert.deepStrictEqual(phoneWrites, [{ id: USER.id, phone: "+15550109999" }]);
-    await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); await sleep(100);
-    assert.strictEqual(phoneWrites.length, 1, "not retried on every sign-in");
-    tokenMode = "invalid"; USER.user_metadata = { name: "Sam" }; adminUpdates.length = 0;
+  await t("signing in never writes to auth.users.phone either: a number from the sign-up details only goes to the profile", async () => {
+    phoneWrites.length = 0; profileWrites.length = 0; USER.user_metadata = { name: "Sam", phone: "+1 (555) 010-9999" }; tokenMode = "ok";
+    try {
+      const r = await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } }); assert.strictEqual(r.status, 200);
+      await sleep(150);
+      assert.deepStrictEqual(phoneWrites, []);
+      assert(profileWrites.some(w => w.body.phone === "+15550109999"), "the profile gets the number");
+    } finally { tokenMode = "invalid"; USER.user_metadata = { name: "Sam" }; adminUpdates.length = 0; }
+  });
+
+  console.log("\nmore than one email on an account");
+  const ALT = "alt@x.co", PROBE = { id: PROBE_ID, email: ALT, user_metadata: { agent1102_email_check: true }, app_metadata: { provider: "email" } };
+  const emailsAs = (method, p, body) => send(method, p, { token: TOKEN, body });
+  const resetEmailFakes = () => { emailRows.length = 0; emailTableMissing = false; verifyUser = null; adminList = []; probeDeletes = []; authCalls.length = 0; adminUpdates.length = 0; };
+  await t("the list needs a sign-in and always shows the account's own email, verified and primary", async () => {
+    resetEmailFakes();
+    assert.strictEqual((await send("GET", "/auth/emails")).status, 401);
+    const j = await (await emailsAs("GET", "/auth/emails")).json();
+    assert.deepStrictEqual(j.emails.map(e => [e.email, e.verified, e.primary]), [["a@b.c", true, true]]);
+    assert.strictEqual(emailRows.length, 1);
+  });
+  await t("adding: bad address refused; an address another account has verified is refused with nothing emailed; yours already is refused", async () => {
+    resetEmailFakes();
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/add", { email: "not-an-email" })).status, 400);
+    emailRows.push({ id: "o1", user_id: "99999999-9999-4999-8999-999999999999", email: "taken@x.co", verified: true, is_primary: false });
+    const taken = await emailsAs("POST", "/auth/emails/add", { email: "Taken@X.co" }); assert.strictEqual(taken.status, 409);
+    adminList = [{ id: "88888888-8888-4888-8888-888888888888", email: "realowner@x.co", user_metadata: {} }];
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/add", { email: "realowner@x.co" })).status, 409, "an address that already has an account");
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/add", { email: "A@B.c" })).status, 400, "your own address");
+    assert.strictEqual(callsOf("otp").length, 0, "no code was emailed for any of those");
+  });
+  await t("adding emails a code to the new address (a throwaway account carries it) and lists it as not verified, which cannot sign in", async () => {
+    resetEmailFakes();
+    const r = await emailsAs("POST", "/auth/emails/add", { email: " Alt@X.co " }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.email, ALT);
+    const sent = lastOf("otp"); assert.strictEqual(sent.body.email, ALT); assert.strictEqual(sent.body.create_user, true); assert.strictEqual(sent.body.data.agent1102_email_check, true);
+    assert.deepStrictEqual(j.emails.map(e => [e.email, e.verified, e.primary]), [["a@b.c", true, true], [ALT, false, false]]);
+    tokenMode = "invalid"; authCalls.length = 0;
+    await send("POST", "/auth/login", { body: { email: ALT, password: "longenough1", deviceToken: DEVICE } });
+    assert.strictEqual(lastOf("password").body.email, ALT, "not verified yet: typed as it is, never swapped for the account's address");
+  });
+  await t("verifying: a wrong code is a code problem and keeps the window open; the right code verifies it and deletes the throwaway account", async () => {
+    const bad = await emailsAs("POST", "/auth/emails/verify", { email: ALT, code: "000000" }); const bj = await bad.json();
+    assert.strictEqual(bad.status, 400); assert.strictEqual(bj.badCode, true);
+    verifyUser = PROBE;
+    const ok = await emailsAs("POST", "/auth/emails/verify", { email: ALT, code: "123456" }); const j = await ok.json();
+    assert.strictEqual(ok.status, 200); assert.deepStrictEqual(probeDeletes, [PROBE_ID], "the throwaway account is gone");
+    assert.deepStrictEqual(j.emails.map(e => [e.email, e.verified]), [["a@b.c", true], [ALT, true]]);
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/verify", { email: "never@x.co", code: "123456" })).status, 400, "an address that was never added");
+  });
+  await t("a verified extra email signs in to the same account: the server hands Supabase the primary address instead", async () => {
+    tokenMode = "ok"; authCalls.length = 0;
+    try {
+      const r = await send("POST", "/auth/login", { body: { email: "ALT@x.co", password: "longenough1", deviceToken: DEVICE } }); assert.strictEqual(r.status, 200);
+      assert.strictEqual(lastOf("password").body.email, "a@b.c");
+      authCalls.length = 0; await send("POST", "/auth/forgot", { body: { email: ALT } });
+      assert.strictEqual(lastOf("recover").body.email, "a@b.c", "reset emails go to the primary address");
+    } finally { tokenMode = "invalid"; }
+  });
+  await t("a code that belongs to an account that already existed is refused, and the sign-in it gave is thrown away", async () => {
+    resetEmailFakes(); await emailsAs("POST", "/auth/emails/add", { email: "stranger@x.co" });
+    verifyUser = { id: "88888888-8888-4888-8888-888888888888", email: "stranger@x.co", user_metadata: {}, app_metadata: {} };
+    const r = await emailsAs("POST", "/auth/emails/verify", { email: "stranger@x.co", code: "123456" }); await sleep(80);
+    assert.strictEqual(r.status, 409); assert(callsOf("logout").some(c => c.scope === "local"), "that account's session was ended");
+    assert(!emailRows.some(x => x.email === "stranger@x.co" && x.verified), "never marked verified"); assert.deepStrictEqual(probeDeletes, [], "a real account is never deleted");
+  });
+  await t("primary: only a verified address can become it; it becomes the account's email in Supabase; the old one stays and still signs in", async () => {
+    resetEmailFakes(); await emailsAs("POST", "/auth/emails/add", { email: ALT });
+    const rows = (await (await emailsAs("GET", "/auth/emails")).json()).emails; const alt = rows.find(e => e.email === ALT);
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/primary", { id: alt.id })).status, 400, "not verified yet");
+    verifyUser = PROBE; await emailsAs("POST", "/auth/emails/verify", { email: ALT, code: "123456" }); verifyUser = null;
+    const r = await emailsAs("POST", "/auth/emails/primary", { id: alt.id }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.primary, ALT);
+    assert(adminUpdates.some(u => u.email === ALT && u.email_confirm === true), "Supabase's account email was changed");
+    assert.deepStrictEqual(j.emails.map(e => [e.email, e.verified, e.primary]), [[ALT, true, true], ["a@b.c", true, false]]);
+    assert.strictEqual((await emailsAs("POST", "/auth/emails/primary", { id: "nope" })).status, 404);
+  });
+  await t("removing: the primary one can't be removed; others can, and then they no longer sign in", async () => {
+    const list = (await (await emailsAs("GET", "/auth/emails")).json()).emails;
+    const primary = list.find(e => e.primary), other = list.find(e => !e.primary);
+    assert.strictEqual((await emailsAs("DELETE", "/auth/emails/" + encodeURIComponent(primary.id))).status, 400);
+    const r = await emailsAs("DELETE", "/auth/emails/" + encodeURIComponent(other.id)); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.emails.length, 1);
+    assert.strictEqual((await emailsAs("DELETE", "/auth/emails/" + encodeURIComponent(other.id))).status, 404, "already gone");
+    adminUpdates.length = 0;
+  });
+  await t("five emails at most; and a missing table says what to run while sign-in carries on as before", async () => {
+    resetEmailFakes();
+    for (const e of ["b1@x.co", "b2@x.co", "b3@x.co", "b4@x.co"]) assert.strictEqual((await emailsAs("POST", "/auth/emails/add", { email: e })).status, 200, e);
+    const over = await emailsAs("POST", "/auth/emails/add", { email: "b5@x.co" }); assert.strictEqual(over.status, 400); assert(/up to 5/.test((await over.json()).error));
+    resetEmailFakes(); emailTableMissing = true;
+    const m = await emailsAs("GET", "/auth/emails"); assert.strictEqual(m.status, 503); assert(/emails\.sql/.test((await m.json()).error));
+    tokenMode = "ok"; try { assert.strictEqual((await send("POST", "/auth/login", { body: { email: "a@b.c", password: "longenough1", deviceToken: DEVICE } })).status, 200, "sign-in is not affected"); } finally { tokenMode = "invalid"; }
+    resetEmailFakes();
   });
 
   console.log("\nchats record their author");
@@ -895,6 +1040,48 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     const get = async u => (await send("GET", "/link-preview?url=" + encodeURIComponent(u), { token: TOKEN })).json();
     const now = await get("https://jymer1102.com/");
     assert.strictEqual(now.title, "jymer1102"); assert(/jymer1102_logo\.png/.test(now.image || "")); assert.strictEqual(now.siteName, "jymer1102.com");
+  });
+
+  console.log("\n/quiz: any number of questions");
+  const mkQuestions = (n, tag) => JSON.stringify({ title: "Big quiz", questions: Array.from({ length: n }, (_, i) => ({ question: `${tag} question number ${i}`, options: ["a", "b", "c", "d"], answer: i % 4, explanation: "because" })) });
+  const wanted = sys => Number((/Write exactly (\d+) questions/.exec(sys) || [])[1]);
+  const countOf = async r => { const j = await r.json(); const m = /```quiz\n([\s\S]*?)\n```/.exec(j.reply || ""); assert(m, "a quiz in the reply: " + JSON.stringify(j).slice(0, 160)); return JSON.parse(m[1]).questions.length; };
+  await t("up to 10 questions is one request that asks for exactly that many", async () => {
+    const asks = []; quizReply = sys => { asks.push(sys); return mkQuestions(wanted(sys), "s"); };
+    const r = await post("/study", { mode: "quiz", topic: "algebra", count: 7 }, { token: TOKEN });
+    assert.strictEqual(r.status, 200); assert.strictEqual(asks.length, 1); assert.strictEqual(wanted(asks[0]), 7); assert.strictEqual(await countOf(r), 7);
+    assert(!/part of ONE longer quiz/.test(asks[0]));
+  });
+  await t("a long quiz is written in parts at the same time, each told its own slice, then joined: exactly the number asked for", async () => {
+    const asks = []; quizReply = sys => { asks.push(sys); return mkQuestions(wanted(sys), "part" + (/section (\d+)/.exec(sys) || [])[1]); };
+    const r = await post("/study", { mode: "quiz", topic: "world history", count: 25 }, { token: TOKEN }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.deepStrictEqual(asks.map(wanted).sort(), [8, 8, 9]);
+    assert(asks.every(a => /of 3 parts of ONE longer quiz of 25 questions/.test(a)) && [1, 2, 3].every(n => asks.some(a => new RegExp(`write only about section ${n}\\b`).test(a))), "each part has its own section");
+    const quiz = JSON.parse(/```quiz\n([\s\S]*?)\n```/.exec(j.reply)[1]); assert.strictEqual(quiz.questions.length, 25);
+    assert.strictEqual(new Set(quiz.questions.map(q => q.question)).size, 25, "no repeats"); assert(!/I could only write|up to/.test(j.reply));
+  });
+  await t("repeats between parts are dropped, and one more request fills the gap (told what already exists)", async () => {
+    const asks = []; quizReply = sys => { asks.push(sys); return /ALREADY|already written/.test(sys) ? mkQuestions(wanted(sys), "fill") : mkQuestions(wanted(sys), "same"); };
+    const r = await post("/study", { mode: "quiz", topic: "t", count: 20 }, { token: TOKEN });
+    assert.strictEqual(r.status, 200); assert.strictEqual(asks.length, 3, "two parts and one top-up");
+    assert(/already written/.test(asks[2]) && /same question number 0/.test(asks[2]), "the top-up is told which questions exist");
+    const n = await countOf(r); assert(n > 10 && n <= 20, "got " + n);
+  });
+  await t("more than the limit (50) is lowered to it and the reply says so; a quiz that falls short says how many it managed", async () => {
+    quizReply = sys => mkQuestions(wanted(sys), "p" + (/section (\d+)/.exec(sys) || [])[1]);
+    const big = await post("/study", { mode: "quiz", topic: "t", count: 80 }, { token: TOKEN }); const bj = await big.json();
+    assert.strictEqual(JSON.parse(/```quiz\n([\s\S]*?)\n```/.exec(bj.reply)[1]).questions.length, 50); assert(/up to 50 questions at a time/.test(bj.reply), bj.reply.slice(0, 160));
+    quizReply = sys => mkQuestions(Math.min(wanted(sys), 4), "q" + (/section (\d+)/.exec(sys) || [])[1] + (/already written/.test(sys) ? "x" : ""));
+    const short = await post("/study", { mode: "quiz", topic: "t", count: 30 }, { token: TOKEN }); const sj = await short.json();
+    const got = JSON.parse(/```quiz\n([\s\S]*?)\n```/.exec(sj.reply)[1]).questions.length; assert(got < 30 && got > 0); assert(new RegExp(`I could only write ${got} of the 30`).test(sj.reply), sj.reply.slice(0, 160));
+  });
+  await t("no count given still means 8, as before; if one part fails the others still make a quiz; if all fail it is a plain error", async () => {
+    const asks = []; quizReply = sys => { asks.push(sys); return mkQuestions(wanted(sys), "d"); };
+    assert.strictEqual(await countOf(await post("/study", { mode: "quiz", topic: "t" }, { token: TOKEN })), 8); assert.strictEqual(wanted(asks[0]), 8);
+    let n = 0; quizReply = sys => (++n === 2 ? "this is not json at all" : mkQuestions(wanted(sys), "f" + n));
+    const part = await post("/study", { mode: "quiz", topic: "t", count: 30 }, { token: TOKEN }); assert.strictEqual(part.status, 200); assert((await countOf(part)) >= 10);
+    quizReply = "nothing usable"; assert.strictEqual((await post("/study", { mode: "quiz", topic: "t", count: 30 }, { token: TOKEN })).status, 502);
+    quizReply = "{}";
   });
 
   console.log("\n/quiz: formulas and pictures");
@@ -1622,6 +1809,17 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(filesOf().length, 0);
     const fine = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><style>rect{fill:#4faafe}</style><rect width="4" height="4"/></svg>';
     assert.strictEqual((await postBg(Buffer.from(fine), { type: "image/svg+xml" })).status, 200);
+  });
+  await t("DELETE /chat-background (the image button's Remove image): needs a sign-in, deletes the row and the files, clears the profile link, and is fine when there is nothing", async () => {
+    clearBg();
+    assert.strictEqual((await send("DELETE", "/chat-background")).status, 401);
+    const none = await send("DELETE", "/chat-background", { token: TOKEN }); assert.strictEqual(none.status, 200, "nothing to remove is not an error");
+    await postBg(PNG); assert(bgRows[USER.id] && filesOf().length === 1); profileWrites.length = 0;
+    const r = await send("DELETE", "/chat-background", { token: TOKEN }); const j = await r.json();
+    assert.strictEqual(r.status, 200); assert.strictEqual(j.success, true); assert.strictEqual(j.background, null);
+    assert(!bgRows[USER.id], "the row is gone"); assert.strictEqual(filesOf().length, 0, "the file is gone");
+    assert(profileWrites.some(w => w.body.chat_background_url === null), "the profile link is cleared");
+    assert.strictEqual((await (await send("GET", "/chat-background", { token: TOKEN })).json()).background, null);
   });
   await t("it needs a sign-in (checked before the picture is read), and a picture over 15 MB is refused with a clear message", async () => {
     clearBg();

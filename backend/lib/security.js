@@ -35,7 +35,20 @@ function corsOptions(origins) {
   return { origin: (origin, cb) => cb(null, !origin || origins.has(origin) || LOCAL_DEV.test(origin)) };
 }
 
-function appCsp(origins) {
+// Which pages may put this site inside an <iframe> (the CSP "frame-ancestors" part). Embedding is allowed everywhere by default, so other
+// people can use the site from their own page: signing in is still required inside the frame, nothing else changes. EMBED_ORIGINS narrows it:
+//   (empty) or *         any website
+//   none                 only this site itself
+//   https://a.com, ...   this site and the listed websites
+function embedAncestors(env = process.env) {
+  const raw = String(env.EMBED_ORIGINS || "").trim();
+  if (!raw || raw === "*") return "*";
+  if (/^(none|self|off)$/i.test(raw)) return "'self'";
+  const listed = [...parseOrigins(raw)];
+  return listed.length ? `'self' ${listed.join(" ")}` : "'self'";
+}
+
+function appCsp(origins, env = process.env) {
   const list = [...origins].join(" ");
   return [
     "default-src 'self'",
@@ -51,7 +64,7 @@ function appCsp(origins) {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'self'",
+    `frame-ancestors ${embedAncestors(env)}`,
   ].join("; ");
 }
 
@@ -60,12 +73,14 @@ function appCsp(origins) {
 // directive below keep it from touching the real page or the saved login.
 const PREVIEW_CSP = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; sandbox allow-scripts allow-forms allow-modals allow-popups; frame-ancestors 'self'";
 
-function securityHeaders(origins) {
-  const csp = appCsp(origins);
+function securityHeaders(origins, env = process.env) {
+  const csp = appCsp(origins, env);
+  // X-Frame-Options can only say "this site only" or "nobody", so it is sent only when embedding is switched off (frame-ancestors above says the rest)
+  const framing = embedAncestors(env) === "'self'";
   return function (req, res, next) {
     res.setHeader("Content-Security-Policy", req.path === PREVIEW_PATH ? PREVIEW_CSP : csp);
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    if (framing) res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=(self)");
     if (req.secure) res.setHeader("Strict-Transport-Security", "max-age=15552000"); // 180 days, https only
@@ -73,4 +88,4 @@ function securityHeaders(origins) {
   };
 }
 
-module.exports = { parseOrigins, siteOrigins, corsOptions, appCsp, securityHeaders, PREVIEW_CSP, PREVIEW_PATH };
+module.exports = { parseOrigins, siteOrigins, corsOptions, embedAncestors, appCsp, securityHeaders, PREVIEW_CSP, PREVIEW_PATH };

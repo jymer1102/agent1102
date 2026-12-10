@@ -198,6 +198,54 @@ function htmlToText(html) {
     .replace(/[ \t\f\v]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
 }
 
+// ---- writing a quiz of any length ----
+// A short quiz is one request to the AI. A long one (more than QUIZ_BATCH questions) is written in several parts at the same time, each part
+// told to cover its own slice of the material so they don't repeat each other, then put together; repeats are dropped, and if some parts
+// came back short one more request fills the gap. QUIZ_MAX_QUESTIONS (default 50, at most 100) is the most one quiz can have.
+const QUIZ_MAX = Math.max(1, Math.min(Number(process.env.QUIZ_MAX_QUESTIONS) || 50, 100));
+const QUIZ_BATCH = 10;
+const quizSystem = (n, extra) =>
+  `You write multiple-choice quizzes. Reply with ONLY a JSON object: {"title": string, "questions": [{"question": string, "options": [4 strings], "answer": index 0-3 of the correct option, "explanation": one or two sentences on why it is correct}]}. Write exactly ${n} questions. Exactly one option is correct, the wrong options must be plausible, and the correct answer must vary in position. Do not put letters like "A)" in the options. Mix easy and harder questions. If study material is provided, only ask about what it contains. If the material is homework or a worksheet of problems, write questions that test the same skills and concepts (you may reuse or vary the problems). ${QUIZ_FORMULA_RULES} ${QUIZ_PICTURE_RULES} ${MATH_VISUALS_GUIDE}${extra ? " " + extra : ""}`;
+const ordinal = i => ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"][i] || `#${i + 1}`;
+const sameQuestion = q => String(q.question).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+async function quizPart(source, n, extra) {
+  const raw = await groqStudy(quizSystem(n, extra), source, { json: true, maxTokens: 6000 });
+  return cleanQuiz(parseJsonLoose(raw, { latex: true }), n);
+}
+
+// -> { title, questions } with up to `count` questions, or null when nothing usable came back. Throws only if every request failed with an AI error.
+async function writeQuiz(source, count, topic) {
+  if (count <= QUIZ_BATCH) return quizPart(source, count);
+  const parts = Math.ceil(count / QUIZ_BATCH);
+  const sizes = Array.from({ length: parts }, (_, i) => Math.floor(count / parts) + (i < count % parts ? 1 : 0));
+  const results = await Promise.allSettled(sizes.map((n, i) => quizPart(source, n,
+    `This is the ${ordinal(i)} of ${parts} parts of ONE longer quiz of ${count} questions. Split the material or topic into ${parts} sections in a sensible order and write only about section ${i + 1}, so the parts do not overlap and nothing is asked twice.`)));
+  let title = "";
+  const seen = new Set();
+  const questions = [];
+  const take = quiz => {
+    if (!quiz) return;
+    if (!title && quiz.title) title = quiz.title;
+    for (const q of quiz.questions) { const key = sameQuestion(q); if (seen.has(key)) continue; seen.add(key); questions.push(q); }
+  };
+  results.forEach(r => take(r.status === "fulfilled" ? r.value : null));
+  const failures = results.filter(r => r.status === "rejected");
+  // some parts came back short or failed: one more request for what is missing, told what already exists
+  if (questions.length > 0 && questions.length < count) {
+    const need = Math.min(count - questions.length, QUIZ_BATCH * 2);
+    const avoid = questions.slice(0, 60).map(q => `- ${q.question.slice(0, 110)}`).join("\n");
+    try { take(await quizPart(source, need, `${questions.length} questions are already written for this quiz. Write ${need} NEW ones about other parts of the material or topic. Do not repeat or reword any of these:\n${avoid}`)); } catch (_) { /* keep what there is */ }
+  }
+  if (!questions.length) {
+    const rate = failures.find(f => f.reason && f.reason.rate), other = failures[0];
+    if (rate) throw rate.reason; // (a rate limit is reported as one, with its wait time)
+    if (other && other.reason && other.reason.ai) throw other.reason;
+    return null;
+  }
+  return { title: title || (topic ? clip(topic, 80) : ""), questions: questions.slice(0, count) };
+}
+
 app.post("/study", needUser, L.study, async (req, res) => {
   const mode = String(req.body.mode || "");
   if (!["learn", "quiz", "flashcards"].includes(mode)) return res.status(400).json({ error: "I don't recognize that study command. Try /learn, /quiz or /flashcards." });
@@ -231,7 +279,12 @@ app.post("/study", needUser, L.study, async (req, res) => {
     console.error("Study prep error:", err);
     return res.status(500).json({ error: err.ai ? err.message : MSG.generic });
   }
-  const count = Math.max(1, Math.min(parseInt(req.body.count, 10) || (mode === "quiz" ? 8 : 12), mode === "quiz" ? 20 : 40));
+  // How many to write: what was asked for, up to a limit (quizzes can be long: they are written in parts, see writeQuiz). Anything above the limit is
+  // lowered to it, and the reply says so.
+  const asked = parseInt(req.body.count, 10);
+  const limit = mode === "quiz" ? QUIZ_MAX : 40;
+  const count = Math.max(1, Math.min(asked || (mode === "quiz" ? 8 : 12), limit));
+  const cappedFrom = asked > limit ? asked : 0;
 
   const source =
     (material.trim() ? `STUDY MATERIAL (base everything on this):\n${material}\n\n` : "") +
@@ -247,13 +300,12 @@ app.post("/study", needUser, L.study, async (req, res) => {
     }
 
     if (mode === "quiz") {
-      const raw = await groqStudy(
-        `You write multiple-choice quizzes. Reply with ONLY a JSON object: {"title": string, "questions": [{"question": string, "options": [4 strings], "answer": index 0-3 of the correct option, "explanation": one or two sentences on why it is correct}]}. Write exactly ${count} questions. Exactly one option is correct, the wrong options must be plausible, and the correct answer must vary in position. Do not put letters like "A)" in the options. Mix easy and harder questions. If study material is provided, only ask about what it contains. If the material is homework or a worksheet of problems, write questions that test the same skills and concepts (you may reuse or vary the problems). ${QUIZ_FORMULA_RULES} ${QUIZ_PICTURE_RULES} ${MATH_VISUALS_GUIDE}`,
-        source, { json: true, maxTokens: 6000 });
-      const quiz = cleanQuiz(parseJsonLoose(raw, { latex: true }), count);
+      const quiz = await writeQuiz(source, count, topic);
       if (!quiz) return res.status(502).json({ error: "I couldn't build a quiz from that. Try again or give me a more specific topic." });
       if (!quiz.title) quiz.title = topic || "Quiz";
-      return res.json({ reply: "Here's your quiz. Pick an answer for each question.\n\n```quiz\n" + JSON.stringify(quiz) + "\n```" });
+      const made = quiz.questions.length;
+      const note = cappedFrom ? ` I can make up to ${QUIZ_MAX} questions at a time, so I wrote ${made}.` : made < count ? ` I could only write ${made} of the ${count} questions you asked for.` : "";
+      return res.json({ reply: "Here's your quiz. Pick an answer for each question." + note + "\n\n```quiz\n" + JSON.stringify(quiz) + "\n```" });
     }
 
     const raw = await groqStudy(

@@ -164,35 +164,12 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   await t("an unknown notice does nothing (nobody can put their own words on the page through the address)", () => withApp(signedOut({ url: "http://localhost/?notice=<b>hi</b>" }), async app => { assert.strictEqual(txt(app.$("#auth-error")), ""); }));
   await t("the Discord/GitHub failure message still works", () => withApp(signedOut({ url: "http://localhost/?error=oauth_failed" }), async app => { assert(/That sign-in didn't work/.test(txt(app.$("#auth-error")))); }));
 
-  console.log("\nSettings: change email");
   const openProfile = async app => { app.$("#settings-btn").click(); await app.sleep(30); };
-  await t("sends a confirmation link and shows 'waiting for confirmation', without changing the shown address", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co" } }), "/auth/email/change": b => ok({ pendingEmail: b.email, currentEmail: "sam@x.co" }) } }, async app => {
-    await openProfile(app);
-    assert(!shown(app.$("#profile-email-pending")));
-    app.$("#save-email").click(); await app.sleep(20);
-    assert(/Type your new email/.test(txt(app.$("#profile-msg")))); assert.strictEqual(callsTo(app, "/auth/email/change").length, 0);
-    fill(app, "#profile-email", "new@x.co"); app.$("#save-email").click(); await app.sleep(40);
-    assert.deepStrictEqual(callsTo(app, "/auth/email/change")[0].body, { email: "new@x.co" });
-    assert(shown(app.$("#profile-email-pending")) && txt(app.$("#profile-email-pending-address")) === "new@x.co");
-    assert.strictEqual(txt(app.$("#profile-email-current")), "sam@x.co", "still the old one until the link is opened");
-    assert(/confirmation link to new@x\.co/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("ok"));
-    assert.strictEqual(app.$("#profile-email").value, "");
-  }));
-  await t("a change Supabase makes at once updates the shown address; a refused address shows the reason", () => withApp({ routes: { "/auth/email/change": b => b.email === "taken@x.co" ? bad(400, "An account with that email already exists.") : ok({ changed: true, email: b.email }) } }, async app => {
-    await openProfile(app);
-    fill(app, "#profile-email", "taken@x.co"); app.$("#save-email").click(); await app.sleep(40);
-    assert(/already exists/.test(txt(app.$("#profile-msg")))); assert(app.$("#profile-msg").classList.contains("err"));
-    fill(app, "#profile-email", "instant@x.co"); app.$("#save-email").click(); await app.sleep(40);
-    assert.strictEqual(txt(app.$("#profile-email-current")), "instant@x.co"); assert(!shown(app.$("#profile-email-pending")));
-  }));
-  await t("a change still waiting is shown when Settings opens after a page reload", () => withApp({ routes: { "/profile": () => ok({ profile: { name: "Sam", email: "sam@x.co", pendingEmail: "later@x.co" } }) } }, async app => {
-    await openProfile(app);
-    assert(shown(app.$("#profile-email-pending")) && txt(app.$("#profile-email-pending-address")) === "later@x.co");
-  }));
+  // (adding, verifying and choosing between several emails is tested in settings.test.js)
 
   console.log("\nSettings: change password with an emailed 6-digit code (full-screen window)");
   const pwRoutes = (over = {}) => ({ "/auth/password/code": () => ok({ ok: true, sentTo: "s**@x.co" }), "/auth/password": () => ok({ ok: true }), ...over });
-  const readyToChange = async app => { await openProfile(app); fill(app, "#profile-password", "newpassword1"); fill(app, "#profile-password-confirm", "newpassword1"); };
+  const readyToChange = async app => { await openProfile(app); app.$("#password-open").click(); fill(app, "#profile-password", "newpassword1"); fill(app, "#profile-password-confirm", "newpassword1"); };
   await t("it needs both boxes to match; nothing is emailed until they do; then the code window opens with six boxes and the masked address", () => withApp({ routes: pwRoutes() }, async app => {
     await openProfile(app);
     assert(!dialogOpen(app));
@@ -356,10 +333,10 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), RECOVERY_TOKEN);
   }));
 
-  await t("sign-up code for a banned account: the window closes and the banned message shows", () => withApp(signedOut({ routes: {
-    "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
+  await t("sign-up code for a banned account: the window closes and the Access revoked page shows", () => withApp(signedOut({ routes: {
+    "/auth/signup": () => ok({ session: null, needsConfirmation: true }), "/auth/verify-code": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "banned", permanent: true, until: null, reason: "Harassment" } }) } }), async app => {
     await signUp(app); typeDigits(app, "123456"); await app.sleep(60);
-    assert(!dialogOpen(app)); assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+    assert(!dialogOpen(app)); assert(shown(app.$("#revoked-screen"))); assert(/Harassment/.test(txt(app.$("#revoked-reason")))); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
   }));
   await t("'Resend confirmation email' also opens the code window", () => withApp(signedOut({ routes: { "/auth/resend": () => ok({ message: "Sent." }) } }), async app => {
     fill(app, "#auth-email", "nia@x.co"); app.$("#auth-resend").hidden = false; app.$("#auth-resend").click(); await app.sleep(60);
@@ -380,16 +357,49 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
   }));
 
   console.log("\nbanned or suspended accounts");
-  await t("signing in: a banned account gets the banned message (not 'wrong password') and nothing is saved", () => withApp(signedOut({ routes: { "/auth/login": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
+  const DAYS = n => new Date(Date.now() + n * 24 * 3600 * 1000).toISOString();
+  const revoked = app => ({ shown: shown(app.$("#revoked-screen")), kind: txt(app.$("#revoked-kind")), duration: txt(app.$("#revoked-duration")), reason: txt(app.$("#revoked-reason")), status: txt(app.$("#revoked-status")) });
+  await t("signing in: an older ban (Supabase refused the sign-in before anything could be checked) still gets the plain banned message on the sign-in screen, and nothing is saved", () => withApp(signedOut({ routes: { "/auth/login": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }), async app => {
     fill(app, "#auth-email", "nia@x.co"); fill(app, "#auth-password", "longenough1"); app.$("#auth-submit").click(); await app.sleep(50);
-    assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT); assert(!shown(app.$("#auth-resend")));
+    assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT); assert(!shown(app.$("#auth-resend"))); assert(!shown(app.$("#revoked-screen")));
     assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
   }));
-  await t("banned while signed in: the next answer from the server signs them out at once, with the message, and the saved login is gone", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }, async app => {
+  await t("a suspended account signs in like anyone: password, then the emailed code, and ONLY THEN the Access revoked page (suspended, until when, and the admin's message)", () => withApp(signedOut({ routes: {
+    "/auth/login": () => ok({ session: null, needsDeviceVerification: true, verifyType: "login", email: "nia@x.co" }),
+    "/auth/verify-code": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "suspended", permanent: false, until: DAYS(5), reason: "Spamming other people in chats." } }) } }), async app => {
+    await signIn(app);
+    assert(dialogOpen(app), "the code window comes first, as for everyone"); assert(!shown(app.$("#revoked-screen")), "nothing about the suspension yet");
+    typeDigits(app, "123456"); await app.sleep(80);
+    const r = revoked(app);
+    assert(!dialogOpen(app)); assert.strictEqual(r.shown, true); assert.strictEqual(r.kind, "Suspended");
+    assert(/^Until .+\(about [45] days left\)$/.test(r.duration), r.duration); assert.strictEqual(r.reason, "Spamming other people in chats.");
+    assert(/suspended/.test(r.status)); assert.strictEqual(app.$("#auth-screen").style.display, "none", "the sign-in screen is covered"); assert.strictEqual(app.$("#app").style.display, "none");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null, "not signed in");
+  }));
+  await t("a ban for good says Banned and 'for good'; no reason given says so; the reason is shown as text, never as markup", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "banned", permanent: true, until: null, reason: "" } }), "/other/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "suspended", permanent: false, until: DAYS(0.02), reason: "<img src=x onerror=alert(1)>" } }) } }, async app => {
+    await app.w.fetch("/some/api"); await app.sleep(40);
+    let r = revoked(app); assert.deepStrictEqual([r.shown, r.kind, /for good/i.test(r.duration), r.reason], [true, "Banned", true, "No reason was given."]);
+    assert(/banned/.test(r.status));
+  }));
+  await t("an expiring suspension says how long is left; the reason can't inject markup", () => withApp({ routes: { "/other/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "suspended", permanent: false, until: DAYS(0.02), reason: "<img src=x onerror=alert(1)>" } }) } }, async app => {
+    await app.w.fetch("/other/api"); await app.sleep(40);
+    const r = revoked(app); assert(/less than an hour left/.test(r.duration), r.duration); assert.strictEqual(r.reason, "<img src=x onerror=alert(1)>");
+    assert.strictEqual(app.$("#revoked-reason").querySelectorAll("img").length, 0);
+  }));
+  await t("a ban answer with no details (an older ban) still shows the page, with 'not available' where the details would be", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned" }) } }, async app => {
+    await app.w.fetch("/some/api"); await app.sleep(40);
+    const r = revoked(app); assert.deepStrictEqual([r.shown, r.kind, r.duration, r.reason], [true, "Suspended or banned", "Not available", "Not available"]);
+  }));
+  await t("Back to sign in puts the sign-in screen back, signed out", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "suspended", permanent: false, until: DAYS(2), reason: "x" } }) } }, async app => {
+    await app.w.fetch("/some/api"); await app.sleep(40);
+    app.$("#revoked-back").click();
+    assert(!shown(app.$("#revoked-screen"))); assert.strictEqual(app.$("#auth-screen").style.display, "flex"); assert.strictEqual(txt(app.$("#auth-subtitle")), "Sign in to your account");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+  }));
+  await t("banned while signed in: the next answer from the server signs them out at once, shows the page, and the saved login is gone", () => withApp({ routes: { "/some/api": () => bad(403, { error: BANNED_TEXT, code: "user_banned", revoked: { status: "suspended", permanent: false, until: DAYS(7), reason: "Because" } }) } }, async app => {
     assert(app.w.localStorage.getItem("agent1102_token"), "starts signed in");
     await app.w.fetch("/some/api"); await app.sleep(40);
-    assert(shown(app.$("#auth-screen")) || app.$("#auth-screen").style.display !== "none", "the sign-in screen is showing");
-    assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT);
+    assert(shown(app.$("#revoked-screen")) && /Because/.test(txt(app.$("#revoked-reason"))));
     assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null); assert.strictEqual(app.w.localStorage.getItem("agent1102_refresh_token"), null);
     assert.strictEqual(app.$("#app").style.display, "none");
   }));
@@ -401,7 +411,7 @@ const SESSION = { session: { access_token: RECOVERY_TOKEN, refresh_token: "RT-NE
     app.w.document.dispatchEvent(new app.w.Event("visibilitychange")); await app.sleep(60);
     assert.strictEqual(callsTo(app, "/auth/session").length, 1);
     assert.strictEqual(callsTo(app, "/auth/session")[0].headers.Authorization.startsWith("Bearer "), true);
-    assert.strictEqual(txt(app.$("#auth-error")), BANNED_TEXT); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
+    assert(shown(app.$("#revoked-screen"))); assert.strictEqual(app.w.localStorage.getItem("agent1102_token"), null);
   }));
   await t("signed out, nothing is checked", () => withApp(signedOut(), async app => {
     app.w.document.dispatchEvent(new app.w.Event("visibilitychange")); await app.sleep(30);

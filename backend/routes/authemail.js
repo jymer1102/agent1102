@@ -12,9 +12,10 @@
 // confirmed. The service key is never used to change an email or password.
 "use strict";
 const { asUser, looksLikeEmail, maskEmail } = require("../lib/gotrue");
+const { publicDetails } = require("../lib/suspension");
 
 module.exports = function (ctx) {
-  const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, friendlyAuthError, L, siteUrl, devices, sendLoginCode } = ctx;
+  const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, friendlyAuthError, L, siteUrl, devices, sendLoginCode, emails } = ctx;
 
   // How many digits the emailed codes have: 6 unless EMAIL_CODE_LENGTH says otherwise (6 to 10). How many digits Supabase puts in
   // the email is its own setting: Authentication -> Sign In / Providers -> Email -> "Email OTP Length". The two have to match, or a
@@ -55,7 +56,8 @@ module.exports = function (ctx) {
     const email = typeof (req.body || {}).email === "string" ? req.body.email.trim() : "";
     if (!looksLikeEmail(email)) return res.status(400).json({ error: "Please type the email address you signed up with." });
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: callback() });
+      // (an extra verified address is swapped for the account's primary one: that is where the app's emails go)
+      const { error } = await supabase.auth.resetPasswordForEmail(await emails.resolveLoginEmail(email), { redirectTo: callback() });
       if (error && (error.status === 429 || /rate limit/i.test(error.message || "") || /rate_limit/.test(error.code || ""))) {
         return res.status(429).json({ error: "A lot of emails have gone out lately. Please wait a few minutes and try again." });
       }
@@ -69,7 +71,7 @@ module.exports = function (ctx) {
     if (!looksLikeEmail(email)) return res.status(400).json({ error: "Please type the email address you signed up with." });
     try {
       const { error } = (req.body || {}).type === "login"
-        ? { error: await sendLoginCode(email) } // the new-device code (nothing is sent for an address with no account)
+        ? { error: await sendLoginCode(await emails.resolveLoginEmail(email)) } // the new-device code (nothing is sent for an address with no account)
         : await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: callback() } });
       if (error && (error.status === 429 || /rate limit|for security purposes/i.test(error.message || ""))) {
         return res.status(429).json({ error: "I just sent one. Please wait a minute before asking for another." });
@@ -91,7 +93,7 @@ module.exports = function (ctx) {
     if (!type) return res.status(400).json({ error: MSG.badRequest });
     try {
       // a new-device sign-in code is Supabase's "email" one-time code
-      const { data, error } = await supabase.auth.verifyOtp({ email, token, type: type === "login" ? "email" : type });
+      const { data, error } = await supabase.auth.verifyOtp({ email: type === "signup" ? email : await emails.resolveLoginEmail(email), token, type: type === "login" ? "email" : type });
       if (error) {
         if (String(error.code || "").toLowerCase() === "user_banned" || /\bbanned\b/i.test(String(error.message || ""))) return res.status(403).json({ error: MSG.banned, code: "user_banned" });
         if (error.status === 429) return res.status(429).json({ error: "Too many attempts. Please wait a minute and try again." });
@@ -100,8 +102,9 @@ module.exports = function (ctx) {
       }
       if (!data || !data.session) return res.status(400).json({ error: CODE_WRONG });
       if (isBanned(data.user)) {
+        // The code was right, so this really is the account's owner: NOW they are told why and for how long (the "Access revoked" page).
         Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(data.session.access_token, "global")).catch(() => {});
-        return res.status(403).json({ error: MSG.banned, code: "user_banned" });
+        return res.status(403).json({ error: MSG.banned, code: "user_banned", revoked: publicDetails(data.user) });
       }
       // The code came from this person's mailbox, so this browser is now confirmed (unless they said it's a shared computer)
       if (devices.enabled && body.trustDevice !== false) await devices.trust(data.user.id, body.deviceToken, req.headers["user-agent"]);

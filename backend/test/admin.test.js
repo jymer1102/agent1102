@@ -124,6 +124,22 @@ const mkChats = () => [
     assert.strictEqual(A.banStatus({ banned_until: "2026-12-03T00:00:00Z" }, now).status, "suspended");
     assert.strictEqual(A.banStatus({ banned_until: "2126-01-01T00:00:00Z" }, now).status, "banned");
   });
+  await t("lib/suspension: the reason, the length and the kind are kept on the account; an older Supabase ban still counts; an ended one doesn't", () => {
+    const S = require("../lib/suspension"); const now = Date.parse("2026-11-26T00:00:00Z");
+    const rec = S.buildSuspension({ hours: 72, reason: "  Spam <b>links</b>\r\n\r\n\r\nagain  ", by: "admin-1" }, now);
+    assert.strictEqual(rec.until, "2026-11-29T00:00:00.000Z"); assert.strictEqual(rec.permanent, false); assert.strictEqual(rec.reason, "Spam b links /b\n\nagain"); assert.strictEqual(rec.by, "admin-1");
+    assert.strictEqual(S.cleanReason("x".repeat(900)).length, S.MAX_REASON); assert.strictEqual(S.cleanReason(null), "");
+    const mine = { app_metadata: { is_admin: false, suspension: rec } };
+    assert.deepStrictEqual(S.publicDetails(mine, now), { status: "suspended", permanent: false, until: rec.until, since: rec.since, reason: "Spam b links /b\n\nagain" });
+    assert.strictEqual(S.isSuspended(mine, now), true); assert.strictEqual(S.isSuspended(mine, Date.parse("2026-11-30T00:00:00Z")), false, "it ends by itself");
+    const forGood = { app_metadata: { suspension: S.buildSuspension({ permanent: true, reason: "" }, now) } };
+    assert.deepStrictEqual([S.readSuspension(forGood, now).status, S.publicDetails(forGood, now).until, S.publicDetails(forGood, now).permanent], ["banned", null, true]);
+    const legacy = { banned_until: "2026-12-03T00:00:00Z" };
+    assert.deepStrictEqual([S.readSuspension(legacy, now).status, S.readSuspension(legacy, now).reason], ["suspended", ""]);
+    assert.strictEqual(S.readSuspension({ banned_until: "2026-11-19T00:00:00Z", app_metadata: { suspension: { until: "garbage" } } }, now), null);
+    assert.strictEqual(S.readSuspension(null, now), null); assert.strictEqual(S.readSuspension({ app_metadata: { suspension: "yes" } }, now), null);
+    assert.deepStrictEqual(A.banStatus(mine, now), { status: "suspended", banned_until: rec.until, reason: "Spam b links /b\n\nagain", suspended_since: rec.since });
+  });
   await t("notification length: 3 weeks = 21 days, a year at most", () => {
     assert.strictEqual(A.parseDuration({ days: 21 }), 504);
     assert.strictEqual(A.parseDuration({ hours: 2 }), 2);
@@ -178,13 +194,20 @@ const mkChats = () => [
     const r = boot(sb); r.verified.owner = users[0];
     const res = await r.call("POST", `/admin/users/${ids.kim}/suspend`, { token: "owner", body: { days: 7, reason: "spam" } });
     assert.strictEqual(res.status, 200); assert.strictEqual(res.json.status, "suspended");
-    assert.deepStrictEqual(sb.calls.updateUserById[0], { id: ids.kim, attrs: { ban_duration: "168h" } });
+    // the suspension is kept in the account's app_metadata (with the reason the person will be shown); Supabase's own ban is cleared
+    const stored = sb.calls.updateUserById[0];
+    assert.strictEqual(stored.id, ids.kim); assert.strictEqual(stored.attrs.ban_duration, "none");
+    const rec = stored.attrs.app_metadata.suspension;
+    assert.strictEqual(rec.reason, "spam"); assert.strictEqual(rec.permanent, false); assert.strictEqual(rec.by, ids.owner);
+    assert(Math.abs(Date.parse(rec.until) - (Date.now() + 168 * 3600 * 1000)) < 60000, "7 days from now");
+    assert.strictEqual(res.json.reason, "spam");
     assert.deepStrictEqual(r.invalidated, [ids.kim]);
     assert.strictEqual(sb.data.admin_audit[0].action, "suspend"); assert.strictEqual(sb.data.admin_audit[0].detail.reason, "spam");
     const perm = await r.call("POST", `/admin/users/${ids.sam}/suspend`, { token: "owner", body: { permanent: true } });
     assert.strictEqual(perm.json.status, "banned"); assert.strictEqual(sb.data.admin_audit[1].action, "ban");
     const un = await r.call("POST", `/admin/users/${ids.kim}/unban`, { token: "owner" });
     assert.strictEqual(un.json.status, "active"); assert.strictEqual(sb.calls.updateUserById.at(-1).attrs.ban_duration, "none");
+    assert.strictEqual(sb.calls.updateUserById.at(-1).attrs.app_metadata.suspension, null, "lifting clears the stored suspension too");
   });
   await t("suspend refuses: yourself, another admin, no length, an unknown account", async () => {
     const users = mkUsers(); users.push({ id: "44444444-4444-4444-8444-444444444444", email: "co@example.com", app_metadata: { is_admin: true }, user_metadata: {} });
@@ -269,18 +292,18 @@ const mkChats = () => [
     const fixed = (await r.call("POST", "/admin/backfill-authors", { token: "owner" })).json;
     assert.deepStrictEqual([fixed.users, fixed.chats], [1, 1]); assert.strictEqual(sb.data.chats[1].author, "Kim");
     const synced = (await r.call("POST", "/admin/sync-phones", { token: "owner" })).json;
-    assert.strictEqual(synced.updated, 1); assert.deepStrictEqual(sb.calls.updateUserById.at(-1), { id: ids.sam, attrs: { phone: "+13145550123" } });
+    assert.strictEqual(synced.updated, 1);
+    assert(!sb.calls.updateUserById.some(c => c.attrs.phone), "the number goes in the profile, not into Supabase's one-account-per-number phone column");
     assert.strictEqual(sb.data.profiles[0].phone, "+13145550123");
     assert(sb.data.profiles[0].email, "the saved profile is a complete row (it has the email), not just { id, phone }");
     const again = (await r.call("GET", "/admin/health", { token: "owner" })).json.checks;
     assert(again.find(c => c.id === "phones").ok && again.find(c => c.id === "author").ok);
-    // a number Supabase refuses is reported with its reason, not hidden
+    // two accounts with the same number is fine: both are saved, nothing is refused
     users.push({ id: "66666666-6666-4666-8666-666666666666", email: "dup@example.com", user_metadata: { phone: "+13145550123" }, app_metadata: {} });
-    const orig = sb.auth.admin.updateUserById;
-    sb.auth.admin.updateUserById = async (id, attrs) => attrs.phone ? { data: null, error: { message: "Phone number already registered" } } : orig(id, attrs);
-    const refused = (await r.call("POST", "/admin/sync-phones", { token: "owner" })).json;
-    assert.strictEqual(refused.updated, 0); assert.strictEqual(refused.failed.length, 1); assert(/already registered/.test(refused.failed[0].reason));
-    assert(sb.data.profiles.some(p => p.id === "66666666-6666-4666-8666-666666666666" && p.phone === "+13145550123" && p.email === "dup@example.com"), "a number Supabase Auth refuses is still saved on the profile, with the email");
+    const shared = (await r.call("POST", "/admin/sync-phones", { token: "owner" })).json;
+    assert.strictEqual(shared.failed.length, 0); assert.strictEqual(shared.updated, 2);
+    assert(sb.data.profiles.some(p => p.id === "66666666-6666-4666-8666-666666666666" && p.phone === "+13145550123" && p.email === "dup@example.com"), "the second account with the same number is saved too, with its email");
+    assert(sb.data.profiles.filter(p => p.phone === "+13145550123").length === 2);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

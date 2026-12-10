@@ -6,6 +6,8 @@
      ============================================================ */
   --blue:#4faafe;
 
+  /* Outlined blue buttons (every button that used to be filled with the blue): how much of the blue tints the inside under the pointer, and while pressed */
+  --btn-hover-fill:14%; --btn-press-fill:30%;
   --chat-bg-blur:10px; /* how much the chat background picture is blurred */
   --chat-bg-tint:55%;  /* how much of the page colour covers it, so text stays readable on any picture, light or dark */
   --bg:#0a0a0c; --raised:#111116; --surface:#131318; --surface2:#17171d;
@@ -37,7 +39,7 @@ body { font-family:'Inter',system-ui,sans-serif; background:var(--bg); color:var
 .auth-box h1 { font-size:1.4rem; text-align:center; }
 .auth-box p { font-size:0.85rem; color:var(--text-muted); text-align:center; }
 .auth-box input { padding:0.75rem; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); font-size:1rem; font-family:'Inter',sans-serif; width:100%; }
-.auth-box button.primary { padding:0.75rem; border-radius:10px; border:none; background:var(--accent); color:white; font-size:1rem; cursor:var(--cur-pointer); width:100%; font-family:'Inter',sans-serif; }
+.auth-box button.primary { padding:0.75rem; border-radius:10px; border:1px solid var(--accent); background:transparent; color:var(--accent); font-size:1rem; cursor:var(--cur-pointer); width:100%; font-family:'Inter',sans-serif; }
 
 .auth-toggle { background:none; border:none; color:var(--accent); cursor:var(--cur-pointer); font-size:0.9rem; text-align:center; font-family:'Inter',sans-serif; }
 /* (These start with .auth-box on purpose: `.auth-box p` above sets the muted grey and is more specific than a bare .auth-error,
@@ -93,7 +95,7 @@ header { padding:0.75rem 1rem; background:var(--surface); display:flex; align-it
 #remove-img { background:var(--surface2); border:1px solid var(--border); color:var(--text); border-radius:50%; width:24px; height:24px; cursor:var(--cur-pointer); font-size:0.8rem; }
 #bottom-row { display:flex; gap:0.5rem; }
 textarea { flex:1; padding:0.75rem; border-radius:12px; border:1px solid var(--border); background:var(--surface2); color:var(--text); font-size:1rem; resize:none; height:52px; font-family:'Inter',sans-serif; }
-button { padding:0 1.25rem; border-radius:12px; border:none; background:var(--accent); color:white; font-size:1rem; cursor:var(--cur-pointer); }
+button { padding:0 1.25rem; border-radius:12px; border:1px solid var(--accent); background:transparent; color:var(--accent); font-size:1rem; cursor:var(--cur-pointer); }
 button:disabled { opacity:0.5; cursor:var(--cur-unavailable); }
 .tool-btn { background:var(--surface2); border:1px solid var(--border); color:var(--text); font-size:1.2rem; padding:0 0.9rem; border-radius:12px; cursor:var(--cur-pointer); }
 
@@ -258,12 +260,19 @@ button:not(:disabled):not(.auth-toggle):not(.flashcard):not(.cmd-item):hover, .g
   border-color:var(--border-hover);
   box-shadow:0 0 0 1px var(--border-hover), 0 0 22px var(--accent-glow);
 }
-/* filled blue buttons need a brighter ring to show against their own colour */
-#send:not(:disabled):hover, .auth-box button.primary:not(:disabled):hover, .modal-btn.primary:not(:disabled):hover, .study-btn.primary:hover {
-  box-shadow:0 0 0 1px var(--accent-bright), 0 0 22px var(--accent-glow);
+/* OUTLINED BLUE BUTTONS: the blue is the outline and the text. Under the pointer a little of the blue fills the inside, and a bit
+   more while it is pressed (the two amounts are --btn-hover-fill and --btn-press-fill at the top of this file). */
+#bottom-row #send.send-ready:not(:disabled):hover, .auth-box button.primary:not(.social):not(:disabled):hover, .modal-btn.primary:not(:disabled):hover, .study-btn.primary:hover {
+  border-color:var(--accent); box-shadow:0 0 22px var(--accent-glow);
+  background:color-mix(in srgb, var(--accent) var(--btn-hover-fill), transparent);
 }
+#bottom-row #send.send-ready:not(:disabled):active, .auth-box button.primary:not(.social):not(:disabled):active, .modal-btn.primary:not(:disabled):active, .study-btn.primary:active {
+  border-color:var(--accent); box-shadow:none;
+  background:color-mix(in srgb, var(--accent) var(--btn-press-fill), transparent);
+}
+/* the Discord and GitHub buttons keep their own colours */
+.auth-box button.social { border:none; color:#fff; }
 .icon-btn:hover:not(:disabled), .tool-btn:hover:not(:disabled) { color:var(--accent-bright); }
-.light #send, .light .auth-box button.primary { color:#fff; }
 
 /* ============================================================
    CARDS: glow that follows the cursor (set by js/glow.js)
@@ -337,7 +346,15 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 
 /* Custom Button Highlighting */
 #clear-all-btn, #profile-delete { color:var(--on-danger)!important; }
-.msg-action-btn.copied, .msg-action-btn.copied i, .toast-success, .toast-success i { color:#2ecc71!important; }
+.msg-action-btn.copied, .msg-action-btn.copied i { color:#2ecc71!important; }
+
+/* Toast notifications: the page's own background colour (#0a0a0c in the dark theme, the light theme's colour in light), the text in the
+   blue #4faafe, and any check mark in green. (Where a toast sits and fades is set in js/utils.js.) */
+.toast { background:var(--bg); color:#4faafe; border:1px solid color-mix(in srgb, #4faafe 35%, transparent); padding:0.6rem 1.2rem; border-radius:12px; font-size:0.9rem; font-weight:500; box-shadow:0 8px 28px rgba(0,0,0,0.35); max-width:min(92vw, 520px); text-align:center; overflow-wrap:anywhere; }
+.light .toast { box-shadow:0 8px 28px rgba(10,10,12,0.16); }
+.toast .toast-success { color:#4faafe; }
+.toast i.fa-circle-check, .toast .toast-success i { color:#2ecc71; }
+@keyframes fadeout { from { opacity:1; } to { opacity:0; } }
 
 /* Backpack Egg Animation Elements */
 #backpack-egg-overlay {
@@ -599,7 +616,7 @@ header .header-btns { grid-column:3; grid-row:1; justify-self:end; flex-wrap:now
 .study-actions { display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:center; margin-top:0.8rem; }
 .study-btn { display:inline-flex; align-items:center; gap:0.4rem; padding:0.5rem 0.9rem; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:var(--cur-pointer); font-size:0.9rem; font-family:'Inter',sans-serif; }
 .study-btn:hover { filter:brightness(1.12); }
-.study-btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.study-btn.primary { background:transparent; border-color:var(--accent); color:var(--accent); }
 
 .quiz-question { font-size:1.05rem; font-weight:500; line-height:1.45; margin-bottom:0.8rem; }
 .quiz-options { display:flex; flex-direction:column; gap:0.5rem; }
@@ -732,7 +749,7 @@ header .header-btns { grid-column:3; grid-row:1; justify-self:end; flex-wrap:now
   background:var(--surface2); color:var(--text-muted); border-color:transparent; box-shadow:none; opacity:0.7;
   cursor:var(--cur-arrow);
 }
-#bottom-row #send.send-ready { background:var(--accent); color:#fff; box-shadow:0 0 16px var(--accent-glow); }
+#bottom-row #send.send-ready { background:transparent; color:var(--accent); border:1px solid var(--accent); box-shadow:0 0 16px var(--accent-glow); }
 
 /* ============================================================
    TOUCH SCREENS: the card / header / footer / sidebar glow follows your finger (js/glow.js sets data-touch-glow)
@@ -869,7 +886,7 @@ textarea::-moz-selection, input::-moz-selection { background:#4faafe; color:#0a0
 .field-row > .modal-input, .field-row > .pw-wrap { flex:1 1 200px; width:auto; min-width:0; }
 .field-row > .modal-btn { flex:0 0 auto; }
 .settings-box textarea { min-height:4.6rem; resize:vertical; font-family:'Inter',sans-serif; font-size:0.95rem; padding:0.7rem; border-radius:10px; width:100%; }
-.modal-btn.primary { background:var(--accent); color:#fff; }
+.modal-btn.primary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
 .modal-btn.subtle { background:var(--surface2); color:var(--text); border:1px solid var(--border); }
 .modal-btn:disabled { opacity:0.55; }
 .settings-msg { min-height:1.25em; margin:0; font-size:0.85rem; color:var(--text-muted); overflow-wrap:anywhere; }
@@ -1091,7 +1108,7 @@ button.admin-row:hover { border-color:var(--accent-bright); }
 .admin-back { align-self:flex-start; padding:0.5rem 0.9rem; font-size:0.9rem; }
 .admin-box select.modal-input { flex:0 1 11rem; }
 .admin-box input[type="number"].modal-input { flex:0 1 6rem; }
-.admin-answer { white-space:pre-wrap; overflow-wrap:anywhere; padding:0.9rem 1rem; border-radius:12px; border:1px solid var(--card-border); background:var(--card-bg); font-size:0.95rem; line-height:1.55; }
+.admin-answer { overflow-wrap:anywhere; padding:0.9rem 1rem; border-radius:12px; border:1px solid var(--card-border); background:var(--card-bg); font-size:0.95rem; line-height:1.55; }
 .admin-chat-log { display:flex; flex-direction:column; gap:0.6rem; }
 .admin-msg { padding:0.65rem 0.8rem; border-radius:12px; border:1px solid var(--card-border); background:var(--card-bg); }
 .admin-msg.user { border-color:var(--accent); }
@@ -1163,3 +1180,79 @@ header .header-title {
 .float-field > input:-webkit-autofill ~ .float-label { top:0.42rem; transform:none; font-size:0.72rem; }
 .float-field > input:focus ~ .float-label { color:var(--accent-bright); }
 @media (prefers-reduced-motion: reduce) { .float-label { transition:none; } }
+
+
+/* ============================================================
+   Settings -> Profile: the list of emails, and the Change password button that opens its boxes
+   ============================================================ */
+.email-list { list-style:none; display:flex; flex-direction:column; gap:0.4rem; margin:0; padding:0; }
+.email-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem 0.75rem; padding:0.55rem 0.75rem; border-radius:12px; border:1px solid var(--card-border); background:var(--card-bg); }
+.email-main { display:flex; flex-direction:column; gap:0.2rem; min-width:0; flex:1 1 12rem; }
+.email-address { font-size:0.92rem; overflow-wrap:anywhere; }
+.email-tags { display:flex; flex-wrap:wrap; gap:0.3rem; }
+.email-tag { display:inline-block; padding:0.02rem 0.5rem; border-radius:999px; font-size:0.7rem; font-weight:600; border:1px solid currentColor; color:var(--text-muted); }
+.email-tag.primary { color:var(--accent); }
+.email-tag.verified { color:#2ecc71; }
+.email-tag.waiting { color:#f5a623; }
+.light .email-tag.verified { color:#1c8a4c; }
+.light .email-tag.waiting { color:#a8650b; }
+.email-actions { display:flex; flex-wrap:wrap; gap:0.4rem; }
+.email-actions .modal-btn { padding:0.4rem 0.75rem; font-size:0.85rem; }
+#password-form { display:flex; flex-direction:column; gap:0.6rem; margin-top:0.2rem; }
+#password-form[hidden] { display:none; }
+
+/* ============================================================
+   "Access revoked": what a suspended or banned person sees after typing their emailed code
+   ============================================================ */
+#revoked-screen { flex:1; display:flex; align-items:center; justify-content:center; padding:1rem; }
+#revoked-screen[hidden] { display:none; }
+.revoked-box { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:2rem; width:100%; max-width:440px; display:flex; flex-direction:column; gap:1rem; text-align:center; }
+.revoked-icon { font-size:2.4rem; color:#ff6b6d; }
+.light .revoked-icon { color:#c0282a; }
+.revoked-box h1 { font-size:1.5rem; }
+.revoked-status { color:var(--text-muted); font-size:0.95rem; line-height:1.5; }
+.revoked-facts { display:flex; flex-direction:column; gap:0.6rem; text-align:left; margin:0; }
+.revoked-facts > div { padding:0.65rem 0.85rem; border-radius:12px; border:1px solid var(--card-border); background:var(--card-bg); }
+.revoked-facts dt { font-size:0.75rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted); margin-bottom:0.15rem; }
+.revoked-facts dd { margin:0; font-size:0.98rem; line-height:1.45; overflow-wrap:anywhere; white-space:pre-wrap; }
+.revoked-help { font-size:0.85rem; color:var(--text-muted); }
+.revoked-box button.primary { padding:0.75rem; border-radius:10px; font-size:1rem; width:100%; }
+
+/* ============================================================
+   The image button's window (js/chatbackground.js)
+   ============================================================ */
+.bg-box { max-width:360px; }
+.bg-box h2 { font-size:1.15rem; }
+.bg-preview { width:100%; aspect-ratio:16 / 9; border-radius:12px; border:1px solid var(--card-border); background:var(--card-inset) center / cover no-repeat; }
+.bg-preview[hidden] { display:none; }
+.bg-actions { display:flex; flex-direction:column; gap:0.5rem; }
+.bg-actions .modal-btn[hidden] { display:none; }
+
+/* ============================================================
+   Quizzes: the full screen button, and the "how many questions?" quick answers
+   ============================================================ */
+.study-head-tools { display:flex; align-items:center; gap:0.6rem; }
+.study-full { width:30px; height:30px; padding:0; border-radius:8px; background:var(--surface2); border:1px solid var(--border); color:var(--text); display:inline-flex; align-items:center; justify-content:center; font-size:0.85rem; }
+.study-full:hover { color:var(--accent-bright); }
+/* Full screen: the browser's own full screen where it has one, otherwise (an iPhone, or a page inside a frame that doesn't allow it) the same look drawn over the whole page */
+.study-block.study-fullscreen, .study-block:fullscreen {
+  position:fixed; inset:0; z-index:1000; max-width:none; width:100%; height:100%; margin:0; border-radius:0; border:none;
+  padding:1.25rem clamp(1rem, 6vw, 4rem); overflow-y:auto; background:var(--bg); box-shadow:none;
+}
+.study-block.study-fullscreen::before, .study-block:fullscreen::before { display:none; }
+.study-block.study-fullscreen > .study-bar, .study-block:fullscreen > .study-bar,
+.study-block.study-fullscreen > .study-head, .study-block:fullscreen > .study-head,
+.study-block.study-fullscreen > .study-body, .study-block:fullscreen > .study-body { width:100%; max-width:820px; margin-left:auto; margin-right:auto; }
+.study-block.study-fullscreen .quiz-question, .study-block:fullscreen .quiz-question { font-size:1.35rem; }
+.study-block.study-fullscreen .quiz-option, .study-block:fullscreen .quiz-option { font-size:1.08rem; padding:0.85rem 1rem; }
+body.study-fullscreen-open { overflow:hidden; }
+.quiz-count-chips { display:flex; flex-wrap:wrap; gap:0.5rem; margin:0.25rem 0 0.5rem; }
+.quiz-count-chips button { padding:0.4rem 1rem; border-radius:999px; font-size:0.95rem; }
+
+/* the admin's Ask AI answer and the AI's side of a chat read are drawn as Markdown, so they keep their own line breaks */
+.admin-answer.msg-content-body, .admin-msg-text.msg-content-body { white-space:normal; }
+.admin-answer.msg-content-body > :first-child, .admin-msg-text.msg-content-body > :first-child { margin-top:0; }
+.admin-answer.msg-content-body > :last-child, .admin-msg-text.msg-content-body > :last-child { margin-bottom:0; }
+/* shown instead of the Discord / GitHub buttons when the site is inside someone else's page */
+.auth-embed-note { font-size:0.8rem; color:var(--text-muted); text-align:center; }
+.auth-embed-note a { color:var(--accent); }

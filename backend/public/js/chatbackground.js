@@ -1,6 +1,7 @@
 // Chat background: the picture behind the chat.
 //
-// The image button in the header is always there. Clicking it opens the device's own picker (on a phone: take a photo, photo
+// The image button in the header is always there. Clicking it opens a small window: with no picture yet it offers "Add image" or "Cancel";
+// with one it shows it and offers "Change image", "Remove image" or "Cancel". Adding or changing opens the device's own picker (on a phone: take a photo, photo
 // library or files; on a computer: the file window), and the chosen picture is saved to the account (POST /chat-background ->
 // Supabase Storage + the chat_backgrounds table), so it follows the person to any device. JPG, PNG, GIF (animated too), WEBP, SVG,
 // AVIF, BMP and HEIC all work: the server checks what the file really is, and turns HEIC into JPEG so every browser can show it.
@@ -74,7 +75,66 @@ window.agent1102ChatBackground = (() => {
     return data.background.image_url;
   }
 
-  btn.addEventListener("click", () => { if (!busy) input.click(); });
+  // ---- the window the image button opens ----
+  const modal = document.getElementById("chat-bg-modal");
+  const bgPreview = document.getElementById("chat-bg-preview");
+  const bgText = document.getElementById("chat-bg-text");
+  const addBtn = document.getElementById("chat-bg-add"), changeBtn = document.getElementById("chat-bg-change");
+  const removeBtn = document.getElementById("chat-bg-remove"), cancelBtn = document.getElementById("chat-bg-cancel");
+  const currentUrl = () => { const u = localStorage.getItem(CACHE_KEY); return u && /^https?:/.test(u) ? u : null; };
+  let returnTo = null;
+
+  function openModal() {
+    const url = currentUrl();
+    const has = !!url || !!shownBlob;
+    // a picture is set: show it, with Change / Remove. None: just Add / Cancel.
+    bgPreview.hidden = !has;
+    bgPreview.style.backgroundImage = has ? `url("${(url || shownBlob).replace(/["\\\n\r]/g, c => encodeURIComponent(c))}")` : "";
+    bgText.textContent = has ? "This is the picture behind your chat." : "You don't have a chat background yet.";
+    addBtn.hidden = has; changeBtn.hidden = !has; removeBtn.hidden = !has;
+    returnTo = document.activeElement;
+    modal.classList.add("open");
+    (has ? changeBtn : addBtn).focus();
+  }
+  function closeModal() {
+    if (!modal.classList.contains("open")) return;
+    modal.classList.remove("open");
+    if (returnTo && typeof returnTo.focus === "function" && document.contains(returnTo)) returnTo.focus();
+    returnTo = null;
+  }
+  btn.addEventListener("click", () => { if (!busy) openModal(); });
+  cancelBtn.addEventListener("click", closeModal);
+  modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+  modal.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.stopPropagation(); closeModal(); return; }
+    if (e.key === "Tab") { // keep keyboard focus inside the window
+      const items = [...modal.querySelectorAll("button")].filter(b => !b.hidden && !b.disabled);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  const choose = () => { closeModal(); input.click(); }; // Add image and Change image both open the picker
+  addBtn.addEventListener("click", choose);
+  changeBtn.addEventListener("click", choose);
+
+  removeBtn.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true; removeBtn.disabled = true; btn.disabled = true;
+    try {
+      const res = await fetch(`${BACKEND_URL}/chat-background`, { method: "DELETE", headers: { "Authorization": `Bearer ${userToken}` } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || "I couldn't remove that background. Please try again.");
+      setBackground(null);
+      closeModal();
+      showToast('<span class="toast-success">Chat background removed <i class="fa-solid fa-circle-check"></i></span>');
+    } catch (err) {
+      console.error("Chat background removal failed:", err);
+      const reason = err instanceof TypeError ? "I can't reach the server right now. Check your connection and try again." : err.message;
+      showToast(agent1102Render.escapeHtml(reason || "I couldn't remove that background. Please try again."));
+    } finally { busy = false; removeBtn.disabled = false; btn.disabled = false; }
+  });
 
   input.addEventListener("change", async (e) => {
     const file = e.target.files[0];

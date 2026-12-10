@@ -223,8 +223,20 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(dir("script-src"), "script-src 'self' https://cdn.jsdelivr.net");
     assert(!/unsafe-inline|unsafe-eval/.test(dir("script-src")));
     assert.strictEqual(dir("script-src-attr"), "script-src-attr 'none'");
-    assert(/object-src 'none'/.test(csp) && /frame-ancestors 'self'/.test(csp) && /base-uri 'self'/.test(csp));
+    assert(/object-src 'none'/.test(csp) && /frame-ancestors \*(;|$)/.test(csp) && /base-uri 'self'/.test(csp), "other sites may embed the page by default");
     assert(/connect-src 'self' https:\/\/agent1102\.jymer1102\.com https:\/\/mine\.example/.test(csp), dir("connect-src"));
+  });
+  await t("embedding: any site may frame the page by default, EMBED_ORIGINS narrows it, and the preview frame stays self-only", () => {
+    const fa = env => sec.appCsp(origins, env).split("; ").find(d => d.startsWith("frame-ancestors"));
+    assert.strictEqual(fa({}), "frame-ancestors *");
+    assert.strictEqual(fa({ EMBED_ORIGINS: "*" }), "frame-ancestors *");
+    assert.strictEqual(fa({ EMBED_ORIGINS: "none" }), "frame-ancestors 'self'");
+    assert.strictEqual(fa({ EMBED_ORIGINS: "https://a.example, https://b.example/page" }), "frame-ancestors 'self' https://a.example https://b.example");
+    assert.strictEqual(fa({ EMBED_ORIGINS: "not a url" }), "frame-ancestors 'self'");
+    const headers = env => { const h = {}; sec.securityHeaders(origins, env)({ path: "/", secure: false }, { setHeader: (k, v) => { h[k] = v; } }, () => {}); return h; };
+    assert(!("X-Frame-Options" in headers({})), "no X-Frame-Options while embedding is allowed (it would block the frame)");
+    assert.strictEqual(headers({ EMBED_ORIGINS: "none" })["X-Frame-Options"], "SAMEORIGIN");
+    assert(/frame-ancestors 'self'/.test(sec.PREVIEW_CSP));
   });
   await t("the code-preview page gets its own, looser policy that is still sandboxed", () => {
     assert(/'unsafe-inline'/.test(sec.PREVIEW_CSP) && /sandbox allow-scripts/.test(sec.PREVIEW_CSP));

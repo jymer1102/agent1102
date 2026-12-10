@@ -1,6 +1,7 @@
 // ============================================================
 //  Settings: the window opened from the button at the bottom of the sidebar.
-//    Profile      picture (with a small x to remove it), name (click it to edit first and last name), preferred name (what the AI calls you), email, password
+//    Profile      picture (with a small x to remove it), name (click it to edit first and last name), preferred name (what the AI calls you), emails
+//                 (add more, verify them with a code, choose the primary one), password (press Change password and the boxes appear)
 //    AI           how the AI should talk to you, what it should know about you, saved memories,
 //                 and your own Groq API key (the "Suggested" option)
 //    Danger Zone  log out, delete account
@@ -53,11 +54,18 @@
 
   const isOpen = () => settingsModal.classList.contains("open");
 
-  // empties the password boxes
+  // The Change password button is all that shows until it is pressed: then the boxes open (with Save and Cancel).
+  function showPasswordForm(on) {
+    $("password-form").hidden = !on;
+    $("password-open").hidden = on;
+    $("password-open").setAttribute("aria-expanded", String(on));
+  }
+  // empties the password boxes and puts the Change password button back
   function resetPasswordForm() {
     for (const id of ["profile-password", "profile-password-confirm", "profile-password-current"]) $(id).value = "";
     currentNeeded = false;
     hidePasswords();
+    showPasswordForm(false);
   }
 
   // ---------- open / close / pages ----------
@@ -81,10 +89,11 @@
     returnFocus = document.activeElement;
     closeNameEdit();
     $("profile-preferred").value = localStorage.getItem("agent1102_preferred") || "";
-    $("profile-email").value = "";
+    $("email-add-input").value = "";
     resetPasswordForm();
     say($("profile-msg"), "");
     selectPage(page || "profile", false);
+    loadEmails();
     settingsModal.classList.add("open");
     tabs.find(t => t.getAttribute("aria-selected") === "true").focus();
   }
@@ -181,19 +190,92 @@
     saveProfileField($("save-preferred"), { preferredName }, preferredName ? "Preferred name saved. The AI will call you that." : "Preferred name cleared.", () => setPreferredName(preferredName));
   });
 
-  // Change email: Supabase emails a confirmation link to the NEW address. The address only changes once that link is opened.
-  $("save-email").addEventListener("click", () => busy($("save-email"), async () => {
-    const email = $("profile-email").value.trim();
-    if (!email) return say(profileMsg, "Type your new email address first.", "err");
+  // ---------- Emails ----------
+  // The account can have several emails. Each one has to be verified with a code emailed to it before it can be used to sign in. The PRIMARY
+  // one is where the app sends its emails. (The server side is lib/emails.js; the table is supabase/emails.sql.)
+  const emailList = $("email-list"), emailInput = $("email-add-input");
+  let emails = [], emailsMax = 5;
+
+  function emailTag(text, cls) { const t = document.createElement("span"); t.className = "email-tag " + cls; t.textContent = text; return t; }
+  function emailButton(label, cls, onClick) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "modal-btn " + cls; b.textContent = label;
+    b.addEventListener("click", () => busy(b, onClick));
+    return b;
+  }
+
+  function renderEmails() {
+    emailList.textContent = "";
+    for (const e of emails) {
+      const li = document.createElement("li"); li.className = "email-row";
+      const main = document.createElement("div"); main.className = "email-main";
+      const addr = document.createElement("span"); addr.className = "email-address"; addr.textContent = e.email; // text, never HTML
+      const tags = document.createElement("div"); tags.className = "email-tags";
+      if (e.primary) tags.append(emailTag("Primary", "primary"));
+      tags.append(e.verified ? emailTag("Verified", "verified") : emailTag("Not verified", "waiting"));
+      main.append(addr, tags);
+      const actions = document.createElement("div"); actions.className = "email-actions";
+      if (!e.verified) actions.append(emailButton("Verify", "primary", () => verifyEmail(e.email)));
+      if (e.verified && !e.primary) actions.append(emailButton("Make primary", "primary", () => makePrimary(e)));
+      if (!e.primary) actions.append(emailButton("Remove", "danger-outline", () => removeEmail(e)));
+      li.append(main, actions);
+      emailList.append(li);
+    }
+    const primary = emails.find(x => x.primary);
+    if (primary) setAccountEmail(primary.email);
+    $("email-add").disabled = emails.length >= emailsMax;
+  }
+
+  async function loadEmails() {
+    try { const r = await api("GET", "/auth/emails"); emails = r.emails || []; emailsMax = r.max || 5; renderEmails(); }
+    catch (e) { emailList.textContent = ""; $("email-add").disabled = e.status === 503; if (e.status === 503) say(profileMsg, e.message, "err"); }
+  }
+
+  // The code window for one address: the code is emailed (already, or now), typed, and checked. A wrong code keeps the window open.
+  async function verifyEmail(address, alreadySent) {
+    say(profileMsg, "");
+    if (!alreadySent) { try { await api("POST", "/auth/emails/add", { email: address }); } catch (e) { return say(profileMsg, e.message, "err"); } }
+    const outcome = await codeDialog.open({
+      title: "Verify your email",
+      email: address,
+      note: "Once it's verified you can sign in with this address. Can't find the email? Check your spam folder.",
+      resend: () => api("POST", "/auth/emails/add", { email: address }),
+      verify: async code => {
+        try { return await api("POST", "/auth/emails/verify", { email: address, code }); }
+        catch (e) { if (!e.badCode) e.closeDialog = true; throw e; }
+      },
+    });
+    if (outcome.ok) { emails = outcome.result.emails || emails; renderEmails(); return say(profileMsg, `${address} is verified. You can sign in with it now.`, "ok"); }
+    if (outcome.error) return say(profileMsg, outcome.error.message, "err");
+    say(profileMsg, `${address} isn't verified yet. Press Verify on it when you have the code.`);
+  }
+
+  $("email-add").addEventListener("click", () => busy($("email-add"), async () => {
+    const address = emailInput.value.trim();
+    if (!address) return say(profileMsg, "Type the email address you want to add first.", "err");
     say(profileMsg, "");
     try {
-      const r = await api("POST", "/auth/email/change", { email });
-      $("profile-email").value = "";
-      if (r.changed) { setAccountEmail(r.email); setPendingEmail(""); return say(profileMsg, "Email changed.", "ok"); }
-      setPendingEmail(r.pendingEmail || email);
-      say(profileMsg, `Check your inbox: I sent a confirmation link to ${r.pendingEmail || email}. Your email stays the same until you open it.`, "ok");
+      const r = await api("POST", "/auth/emails/add", { email: address });
+      emails = r.emails || emails; renderEmails(); emailInput.value = "";
+      await verifyEmail(r.email || address, true);
     } catch (e) { say(profileMsg, e.message, "err"); }
   }));
+  emailInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("email-add").click(); } });
+
+  async function makePrimary(e) {
+    say(profileMsg, "");
+    try {
+      const r = await api("POST", "/auth/emails/primary", { id: e.id });
+      emails = r.emails || emails; renderEmails();
+      say(profileMsg, `${r.primary || e.email} is now your primary email. I'll send my emails there.`, "ok");
+    } catch (err) { say(profileMsg, err.message, "err"); }
+  }
+  async function removeEmail(e) {
+    if (!confirm(`Remove ${e.email} from your account?${e.verified ? " You won't be able to sign in with it any more." : ""}`)) return;
+    say(profileMsg, "");
+    try { const r = await api("DELETE", `/auth/emails/${encodeURIComponent(e.id)}`); emails = r.emails || emails; renderEmails(); say(profileMsg, `${e.email} was removed.`, "ok"); }
+    catch (err) { say(profileMsg, err.message, "err"); }
+  }
 
   // Change password. Supabase emails a 6-digit code to the current address and the person types it into the full-screen code window
   // (js/codedialog.js); the code and the new password then go to the server together. Once a code has been accepted, the rest of
@@ -224,6 +306,10 @@
     resetPasswordForm();
     say(profileMsg, "Password changed. Your other devices were signed out.", "ok");
   };
+
+  $("password-open").addEventListener("click", () => { say(profileMsg, ""); showPasswordForm(true); $("profile-password-current").focus(); });
+  $("cancel-password").addEventListener("click", () => { resetPasswordForm(); say(profileMsg, ""); $("password-open").focus(); });
+  $("password-form").addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); $("cancel-password").click(); } }); // Escape closes the boxes, not the whole window
 
   $("save-password").addEventListener("click", () => busy($("save-password"), async () => {
     if (!checkNewPassword()) return;
@@ -472,6 +558,7 @@
   // ---------- reset when the account changes ----------
   window.agent1102Settings = {
     open: openSettings, close: closeSettings, isMovedCommand, explainMovedCommand,
+    forgetEmails() { emails = []; emailList.textContent = ""; },
     forgetLoaded() { aiLoaded = false; talkBox.value = ""; aboutBox.value = ""; keyBox.value = ""; modelBox.value = ""; baseBox.value = ""; savedAi = { hasKey: false }; showKeyStatus(savedAi); showProvider(); say(aiMsg, ""); say(keyMsg, ""); },
   };
 })();

@@ -87,11 +87,47 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert.deepStrictEqual(app.toasts(), []);
     assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "no picture until one is chosen");
   }));
-  await t("clicking it opens the device's own picker: a plain file input for any picture, with no 'capture' (which would force the camera)", () => withApp({}, async app => {
+  const bgOpen = app => app.$("#chat-bg-modal").classList.contains("open");
+  const visible = (app, id) => !app.$(id).hidden;
+  await t("with no picture yet, the button opens a window with Add image and Cancel only; Cancel closes it, Add image opens the device's own picker (a plain file input, no 'capture')", () => withApp({}, async app => {
     const input = app.$("#chat-bg-input"); let opened = 0; input.click = () => { opened++; };
-    app.$("#chat-bg-btn").click(); assert.strictEqual(opened, 1);
+    assert(!bgOpen(app), "closed to start with");
+    app.$("#chat-bg-btn").click();
+    assert(bgOpen(app) && opened === 0, "a window first, the picker is not opened straight away");
+    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove", "#chat-bg-cancel"].map(id => visible(app, id)), [true, false, false, true]);
+    assert(app.$("#chat-bg-preview").hidden, "nothing to preview");
+    app.$("#chat-bg-cancel").click(); assert(!bgOpen(app) && opened === 0, "Cancel just closes");
+    app.$("#chat-bg-btn").click(); app.$("#chat-bg-add").click();
+    assert.strictEqual(opened, 1); assert(!bgOpen(app), "the window closes when the picker opens");
     assert.strictEqual(input.type, "file"); assert(!input.hasAttribute("capture"), "the phone offers camera AND library AND files");
     for (const part of ["image/*", ".heic", ".heif", ".svg", ".avif"]) assert(input.accept.split(",").includes(part), "accepts " + part);
+    app.$("#chat-bg-btn").click(); app.$("#chat-bg-modal").dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); assert(!bgOpen(app), "Escape closes it");
+    app.$("#chat-bg-btn").click(); app.$("#chat-bg-modal").click(); assert(!bgOpen(app), "so does clicking outside it");
+  }));
+  await t("with a picture set, the window shows it with Change image, Remove image and Cancel; Change opens the picker; Remove deletes it from the account and the page", () => withApp({
+    storage: { agent1102_chat_bg: BG_URL },
+    routes: bgRoutes({ "/chat-background": (b, opts) => opts && opts.method === "DELETE" ? { status: 200, json: { success: true, background: null } } : { status: 200, json: { background: { image_url: BG_URL, content_type: "image/png" } } } }),
+  }, async app => {
+    const input = app.$("#chat-bg-input"); let opened = 0; input.click = () => { opened++; };
+    await app.sleep(50);
+    app.$("#chat-bg-btn").click();
+    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove", "#chat-bg-cancel"].map(id => visible(app, id)), [false, true, true, true]);
+    assert(!app.$("#chat-bg-preview").hidden && app.$("#chat-bg-preview").style.backgroundImage.includes(BG_URL), "it shows the current picture");
+    app.$("#chat-bg-change").click(); assert.strictEqual(opened, 1);
+    app.$("#chat-bg-btn").click(); app.$("#chat-bg-remove").click(); await app.sleep(80);
+    const del = app.calls.filter(c => c.path === "/chat-background" && c.method === "DELETE"); assert.strictEqual(del.length, 1);
+    assert(/^Bearer \S+/.test(del[0].headers.Authorization));
+    assert(!bgOpen(app), "the window closes"); assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "the picture is gone from the page");
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), null);
+    assert(app.toasts().some(h => /Chat background removed/.test(h)));
+    app.$("#chat-bg-btn").click(); assert(visible(app, "#chat-bg-add") && !visible(app, "#chat-bg-remove"), "now it offers Add image again");
+  }));
+  await t("if removing fails, the picture stays and a message says so", () => withApp({
+    storage: { agent1102_chat_bg: BG_URL },
+    routes: bgRoutes({ "/chat-background": (b, opts) => opts && opts.method === "DELETE" ? { status: 500, json: { error: "I couldn't remove that. Please try again." } } : { status: 200, json: { background: { image_url: BG_URL, content_type: "image/png" } } } }),
+  }, async app => {
+    await app.sleep(50); app.$("#chat-bg-btn").click(); app.$("#chat-bg-remove").click(); await app.sleep(80);
+    assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), BG_URL); assert(app.toasts().some(h => /couldn't remove/.test(h)));
   }));
   await t("a chosen picture goes to the account untouched and shows at once; its saved address is remembered", () => withApp({ routes: bgRoutes() }, async app => {
     const file = new app.w.File([new Uint8Array([137, 80, 78, 71])], "photo.png", { type: "image/png" });
@@ -427,6 +463,134 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     app.w.document.body.insertAdjacentHTML("beforeend", '<button id="other-x"><i class="fa-solid fa-circle-xmark"></i></button>');
     await app.sleep(20);
     assert.strictEqual(name("#other-x"), "close-circle");
+  }));
+
+  /* ------------------------------------------------------------ */
+  console.log("quizzes: as many questions as asked, or ask how many");
+  const QUIZ_REPLY = n => ({ status: 200, json: { reply: "Here's your quiz.\n\n```quiz\n" + JSON.stringify({ title: "Quiz", questions: Array.from({ length: n }, (_, i) => ({ question: "Q" + (i + 1), options: ["a", "b", "c", "d"], answer: 0, explanation: "e" })) }) + "\n```" } });
+  const studyCalls = app => app.calls.filter(c => c.path === "/study");
+  await t("the size can be written several ways: up front, after the topic, as words; a number inside a topic is left alone", () => withApp({}, async app => {
+    const P = app.w.agent1102Commands.parseStudy;
+    const got = x => { const r = P(x); return r && [r.mode, r.topic, r.count]; };
+    assert.deepStrictEqual(got("/quiz 5 the French Revolution"), ["quiz", "the French Revolution", 5]);
+    assert.deepStrictEqual(got("/quiz the French Revolution, 25 questions"), ["quiz", "the French Revolution", 25]);
+    assert.deepStrictEqual(got("/quiz ten questions on cells"), ["quiz", "cells", 10]);
+    assert.deepStrictEqual(got("/quiz make it 12 questions about WW2"), ["quiz", "WW2", 12]);
+    assert.deepStrictEqual(got("/quiz 100 questions on math"), ["quiz", "math", 100], "the server applies the limit");
+    assert.deepStrictEqual(got("/quiz photosynthesis"), ["quiz", "photosynthesis", null], "no size: it will ask");
+    assert.deepStrictEqual(got("/quiz 1984"), ["quiz", "1984", null]); assert.deepStrictEqual(got("/quiz 20th century"), ["quiz", "20th century", null]);
+    assert.deepStrictEqual(got("/flashcards 30 spanish verbs"), ["flashcards", "spanish verbs", 30]);
+    assert.deepStrictEqual(got("/learn 5 things about cats"), ["learn", "5 things about cats", null], "lessons have no question count");
+    const C = app.w.agent1102Commands.parseCountReply;
+    assert.deepStrictEqual(["10", "ten", "25 questions", "make it 15", "hello", "0", "10 apples"].map(C), [10, 10, 25, 15, null, null, null]);
+  }));
+  await t("a quiz with no size asks how many (with quick numbers) and builds nothing yet; tapping a number builds it with that many", () => withApp({ routes: { "/study": () => QUIZ_REPLY(10) } }, async app => {
+    await app.send("/quiz photosynthesis");
+    assert.strictEqual(studyCalls(app).length, 0, "nothing is built before the size is known");
+    const text = app.$("#chat").textContent; assert(/How many questions/.test(text) && /photosynthesis/.test(text), text);
+    const chips = [...app.w.document.querySelectorAll(".quiz-count-chips button")].map(b => b.textContent); assert.deepStrictEqual(chips, ["5", "10", "15", "20", "30"]);
+    [...app.w.document.querySelectorAll(".quiz-count-chips button")].find(b => b.textContent === "10").click(); await app.sleep(150);
+    assert.strictEqual(studyCalls(app).length, 1); assert.deepStrictEqual([studyCalls(app)[0].body.mode, studyCalls(app)[0].body.topic, studyCalls(app)[0].body.count], ["quiz", "photosynthesis", 10]);
+    assert(/\/quiz 10 photosynthesis/.test(app.$("#chat").textContent), "the choice shows as a message, so Try again works on it");
+    assert.strictEqual(app.w.document.querySelectorAll(".quiz-count-chips").length, 0, "the buttons go away");
+    assert(app.w.document.querySelector(".study-block"), "the quiz is shown");
+  }));
+  await t("typing a number answers the question too (digits, words or '15 questions'); it needs to be in the same chat", () => withApp({ routes: { "/study": () => QUIZ_REPLY(3) } }, async app => {
+    await app.send("/quiz the water cycle"); await app.send("fifteen questions"); await app.sleep(100);
+    assert.strictEqual(studyCalls(app).length, 1); assert.strictEqual(studyCalls(app)[0].body.count, 15); assert.strictEqual(studyCalls(app)[0].body.topic, "the water cycle");
+    await app.send("12"); await app.sleep(60);
+    assert.strictEqual(studyCalls(app).length, 1, "a number with nothing waiting is just a message, not a second quiz");
+  }));
+  await t("a quiz that says its size doesn't ask: '/quiz 7 topic' and '/quiz topic, 25 questions' go straight to the server with that count; flashcards never ask", () => withApp({ routes: { "/study": () => QUIZ_REPLY(2) } }, async app => {
+    await app.send("/quiz 7 volcanoes"); await app.send("/quiz volcanoes, 25 questions"); await app.send("/flashcards volcanoes");
+    assert.deepStrictEqual(studyCalls(app).map(c => [c.body.mode, c.body.count]), [["quiz", 7], ["quiz", 25], ["flashcards", null]]);
+    assert(!app.w.document.querySelector(".quiz-count-chips"));
+  }));
+  await t("every quiz has a full screen button: the browser's full screen where it exists, otherwise the quiz is stretched over the page; Escape or the button leaves", () => withApp({}, async app => {
+    app.w.addMsg("ai", "Here.\n\n```quiz\n" + JSON.stringify({ title: "T", questions: [{ question: "Q1", options: ["a", "b", "c", "d"], answer: 0, explanation: "e" }] }) + "\n```");
+    const block = app.w.document.querySelector(".study-block"), b = block.querySelector(".study-full");
+    assert(b, "the button is in the quiz header"); assert.strictEqual(b.getAttribute("aria-label"), "Full screen");
+    // a browser with no element full screen (an iPhone): the page-sized version
+    block.requestFullscreen = undefined;
+    b.click(); await app.sleep(20);
+    assert(block.classList.contains("study-fullscreen") && app.w.document.body.classList.contains("study-fullscreen-open"));
+    assert.strictEqual(b.getAttribute("aria-label"), "Exit full screen"); assert(b.querySelector(".fa-compress"));
+    b.click(); await app.sleep(20);
+    assert(!block.classList.contains("study-fullscreen") && !app.w.document.body.classList.contains("study-fullscreen-open")); assert(b.querySelector(".fa-expand"));
+    b.click(); await app.sleep(20); app.w.document.dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "Escape" })); await app.sleep(20);
+    assert(!block.classList.contains("study-fullscreen"), "Escape leaves it");
+    // a browser that has it: the real full screen is asked for
+    let asked = 0; block.requestFullscreen = () => { asked++; return Promise.resolve(); };
+    b.click(); await app.sleep(20); assert.strictEqual(asked, 1); assert(!block.classList.contains("study-fullscreen"), "the browser does the work, the page-sized version isn't used");
+    // a browser that refuses (a frame that doesn't allow it): falls back to the page-sized version
+    block.requestFullscreen = () => Promise.reject(new Error("not allowed"));
+    b.click(); await app.sleep(30); assert(block.classList.contains("study-fullscreen"));
+    assert.strictEqual(block.querySelectorAll(".quiz-option").length, 4, "the quiz still works inside");
+  }));
+
+  /* ------------------------------------------------------------ */
+  console.log("toast and button colours (read from the real stylesheet)");
+  const decl = sel => Object.assign({}, ...rulesFor(sel).map(r => r.decl));
+  await t("a toast is the page's own background colour with #4faafe text, and a check mark is green; the success text itself is not", () => withApp({}, async app => {
+    const toast = decl(".toast"); assert.strictEqual(toast.background, "var(--bg)"); assert.strictEqual(toast.color, "#4faafe");
+    assert.strictEqual(/^\s*--bg:\s*(#[0-9a-f]{6})/im.exec(CSS.slice(CSS.indexOf(":root")))[1].toLowerCase(), "#0a0a0c", "var(--bg) is #0a0a0c in the dark theme");
+    const light = /\.light\s*\{[^}]*--bg:\s*(#[0-9a-f]{6})/i.exec(CSS); assert(light, "and the light theme has its own --bg: " + (light && light[1]));
+    assert.strictEqual(decl(".toast i.fa-circle-check")["color"], "#2ecc71"); assert.strictEqual(decl(".toast .toast-success i")["color"], "#2ecc71");
+    assert.strictEqual(decl(".toast .toast-success").color, "#4faafe", "the words next to the check stay blue");
+    assert(!rulesFor(".toast-success").length, "no rule turns every success message green any more");
+    app.w.showToast('<span class="toast-success">Saved <i class="fa-solid fa-circle-check"></i></span>');
+    const el = [...app.w.document.body.children].find(c => c.classList.contains("toast")); assert(el && el.style.zIndex === "9999" && el.querySelector("i.fa-circle-check"));
+  }));
+  await t("every button that used to be filled with the blue is outlined: transparent inside, blue outline and text; a faint blue fill on hover, a stronger one when pressed", () => {
+    const blueButtons = ["button", ".auth-box button.primary", ".modal-btn.primary", ".study-btn.primary", "#bottom-row #send.send-ready"];
+    for (const sel of blueButtons) {
+      const d = decl(sel); assert.strictEqual(d.background, "transparent", sel + " background"); assert.strictEqual(d.color, "var(--accent)", sel + " text");
+      assert(/var\(--accent\)/.test(d.border || d["border-color"] || ""), sel + " outline: " + d.border);
+    }
+    assert.strictEqual(/--blue:\s*(#[0-9a-f]{6})/i.exec(CSS)[1].toLowerCase(), "#4faafe"); assert(/--accent:\s*var\(--blue\)/.test(CSS), "the accent is that blue");
+    const hov = decl(".modal-btn.primary:not(:disabled):hover"), act = decl(".modal-btn.primary:not(:disabled):active");
+    assert(/color-mix\(in srgb, var\(--accent\) var\(--btn-hover-fill\), transparent\)/.test(hov.background)); assert(/var\(--btn-press-fill\)/.test(act.background));
+    const pct = n => parseInt(new RegExp("--btn-" + n + "-fill:\\s*(\\d+)%").exec(CSS)[1], 10);
+    assert(pct("hover") > 0 && pct("hover") < pct("press") && pct("press") <= 40, "a faint fill that gets stronger when pressed: " + pct("hover") + "% then " + pct("press") + "%");
+    // nothing else paints a button solid blue
+    const solid = RULES.filter(r => /background(-color)?$/.test(Object.keys(r.decl).find(k => /^background(-color)?$/.test(k)) || "x") && /^var\(--accent\)$/.test(r.decl.background || r.decl["background-color"] || "") && r.selectors.some(x => /button|btn|send/.test(x)));
+    assert.deepStrictEqual(solid.map(r => r.selectors.join(",")), [], "no button is still solid blue");
+    assert.strictEqual(decl(".auth-box button.social").color, "#fff", "Discord and GitHub keep their own colours");
+  });
+
+  /* ------------------------------------------------------------ */
+  console.log("admin: suspend with a message, and answers drawn nicely");
+  const openAdmin = async (app, tab) => { app.$("#admin-btn").hidden = false; app.$("#admin-btn").click(); await app.sleep(50); app.w.document.querySelector(`.admin-tab[data-page="${tab}"]`).click(); await app.sleep(150); };
+  const callsTo = (app, p) => app.calls.filter(c => c.path === p);
+  const ok = json => ({ status: 200, json });
+  const USER_ID = "33333333-3333-4333-8333-333333333333";
+  const adminRoutes = detail => ({
+    "/admin/health": () => ok({ checks: [] }),
+    "/admin/users": () => ok({ users: [{ id: USER_ID, name: "Kim", email: "kim@x.co", status: "active" }], total: 1, shown: 1 }),
+    [`/admin/users/${USER_ID}`]: () => ok({ user: { id: USER_ID, name: "Kim", email: "kim@x.co", phone: null, status: "active", banned_until: null, reason: null, admin: false, provider: "email", created_at: null, last_sign_in_at: null, ...detail }, chats: [], memories: [], profile: null }),
+    [`/admin/users/${USER_ID}/suspend`]: () => ok({ ok: true, status: "suspended" }),
+  });
+  await t("suspending sends the message the person will read, along with how long", () => withApp({ routes: adminRoutes({}) }, async app => {
+    app.w.confirm = () => true;
+    await openAdmin(app, "users"); app.w.document.querySelector(".admin-user").click(); await app.sleep(150);
+    assert(app.$("#admin-sus-reason") && app.$("#admin-sus-reason").maxLength === 500, "there is a box for the message");
+    app.$("#admin-sus-len").value = "3"; app.$("#admin-sus-reason").value = "  Spamming other people  "; app.$("#admin-suspend").click(); await app.sleep(100);
+    assert.deepStrictEqual(callsTo(app, `/admin/users/${USER_ID}/suspend`).map(c => c.body), [{ days: 3, reason: "Spamming other people" }]);
+    app.$("#admin-sus-len").value = "permanent"; app.$("#admin-suspend") && app.$("#admin-suspend").click(); await app.sleep(100);
+  }));
+  await t("an account that is suspended shows the message it was given (as text), or says none was", () => withApp({ routes: adminRoutes({ status: "suspended", banned_until: new Date(Date.now() + 86400000).toISOString(), reason: "<b>Spam</b> & worse" }) }, async app => {
+    await openAdmin(app, "users"); app.w.document.querySelector(".admin-user").click(); await app.sleep(150);
+    const r = app.w.document.querySelector(".admin-reason"); assert(r && r.textContent === "<b>Spam</b> & worse" && !r.querySelector("b"));
+  }));
+  await t("Ask AI: the answer is drawn as Markdown (a real table, a list, bold), not a block of raw symbols; people's own text is never run as HTML", () => withApp({ routes: {
+    "/admin/ask": () => ok({ answer: "Two people asked about **maths**.\n\n| Person | Chats |\n|---|---|\n| Kim | 3 |\n| Lee | 1 |\n\n- Kim: fractions\n- Lee: \\(x^2\\)\n\n<img src=x onerror=alert(1)>", chatsRead: 4, truncated: false }),
+  } }, async app => {
+    await openAdmin(app, "ask"); app.$("#admin-q").value = "What are people asking?"; app.$("#admin-ask-go").click(); await app.sleep(150);
+    const out = app.$("#admin-answer"); assert(!out.hidden);
+    assert.strictEqual(out.querySelectorAll("table").length, 1, "a real table"); assert.strictEqual(out.querySelectorAll("tbody tr").length, 2);
+    assert(out.querySelector("strong") && out.querySelectorAll("li").length === 2, "bold text and a list");
+    assert.strictEqual(out.querySelectorAll("img").length, 0, "no injected image");
+    assert(!/\|---\|/.test(out.textContent), "the table markup is not shown as symbols");
   }));
 
   console.log(`\n${passed} passed${process.exitCode ? ", SOME FAILED" : ""}`);

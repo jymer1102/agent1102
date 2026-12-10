@@ -53,17 +53,36 @@
     return { request };
   }
 
-  // -> { mode: "learn"|"quiz"|"flashcards", topic, count } or null
+  // "ten" -> 10 (the small numbers people actually write out)
+  const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
+  const numberOf = w => { const t = String(w).toLowerCase(); return /^\d+$/.test(t) ? parseInt(t, 10) : WORDS[t] || null; };
+  const NUM = "(\\d{1,3}|" + Object.keys(WORDS).join("|") + ")";
+
+  // -> { mode: "learn"|"quiz"|"flashcards", topic, count } or null. The size can be said up front ("/quiz 25 the French Revolution") or
+  // inside the sentence ("/quiz the French Revolution, 25 questions"). count is null when none was given (a quiz then asks how many).
   function parseStudy(text) {
     const p = parseCommand(text);
     if (!p || !["learn", "quiz", "flashcards"].includes(p.cmd.name)) return null;
     let topic = p.rest, count = null;
     if (p.cmd.name !== "learn") {
-      const m = topic.match(/^(\d{1,2})\b(?:\s+(?:questions?|cards?|flashcards?))?(?:\s+(?:on|about|for)\b)?\s*([\s\S]*)$/i);
-      if (m) { count = parseInt(m[1], 10); topic = m[2].trim(); }
+      const lead = topic.match(new RegExp("^" + NUM + "\\b(?:[\\s-]+(?:questions?|cards?|flashcards?))?(?:\\s+(?:on|about|for)\\b)?\\s*([\\s\\S]*)$", "i"));
+      // (a leading number only counts when it is a real count: "/quiz 1984" or "/quiz 20th century" are topics)
+      if (lead && (/^\d/.test(topic) ? /^\d{1,3}\b/.test(topic) : /^\w+\s+(?:questions?|cards?|flashcards?)\b/i.test(topic))) { count = numberOf(lead[1]); topic = lead[2].trim(); }
+      else {
+        const inline = topic.match(new RegExp("[\\s,(-]*\\b(?:make\\s+(?:it\\s+)?|with\\s+|of\\s+|using\\s+)?" + NUM + "[\\s-]*(?:questions?|qs|cards?|flashcards?)\\b\\)?[\\s,.]*", "i"));
+        if (inline) { count = numberOf(inline[1]); topic = (topic.slice(0, inline.index) + " " + topic.slice(inline.index + inline[0].length)).replace(/\s+/g, " ").replace(/^[\s,.-]+|[\s,-]+$/g, "").trim(); }
+      }
+      if (count != null && count < 1) count = null;
     }
     topic = topic.replace(/^(?:on|about|for)\s+/i, "").trim();
     return { mode: p.cmd.name, topic, count };
+  }
+
+  // The answer to "How many questions?": "10", "10 questions", "ten" -> 10, anything else -> null
+  function parseCountReply(text) {
+    const m = String(text || "").trim().match(new RegExp("^(?:make it |do |let's do |lets do |i want |i'd like |give me |about )?" + NUM + "(?:\\s*(?:questions?|qs?))?\\s*[.!]?$", "i"));
+    const n = m ? numberOf(m[1]) : null;
+    return n && n > 0 ? n : null;
   }
 
   function helpMarkdown() {
@@ -89,7 +108,7 @@
       "- **Memory and style:** open **Settings** (your profile at the bottom of the sidebar), then **AI**. There you can tell me how to talk to you and what to know about you, see or delete what I've remembered, and add your own API key for your own usage limits.",
       "- **Tables:** any table I give you has Copy CSV and Download CSV buttons. Send a photo of a table and ask me to extract it.",
       "- Use `/quiz` or `/flashcards` on their own to study what we've just been talking about.",
-      "- Add a number to choose the size, like `/quiz 5 the French Revolution`.",
+      "- Add a number to choose the size, like `/quiz 5 the French Revolution` or `/quiz the French Revolution, 25 questions`. For a quiz, if you don't say how many, I'll ask.",
       "- **Math visuals:** `/graph y = x^2 - 4`, `/graph number line -2 < x <= 3`, or `/graph right triangle with sides 3, 4, 5`. You can also just ask in normal chat, and `/learn` and `/quiz` use pictures for math topics.",
     ].join("\n");
   }
@@ -189,5 +208,5 @@
     input.addEventListener("keydown", e => { if (e.key === "Enter") setTimeout(refresh, 0); });
   });
 
-  window.agent1102Commands = { COMMANDS, parseCommand, parseStudy, parseGraph, parseWebImages, isHelp, helpMarkdown };
+  window.agent1102Commands = { COMMANDS, parseCommand, parseStudy, parseCountReply, parseGraph, parseWebImages, isHelp, helpMarkdown };
 })();

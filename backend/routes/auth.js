@@ -2,42 +2,22 @@
 // (The code below is moved unchanged from the old single-file server.js; shared things arrive through `ctx`.)
 const express = require("express");
 const { toE164 } = require("../lib/phone");
+const { readSuspension, publicDetails } = require("../lib/suspension");
 const { cleanPreferredName, MAX_PREFERRED, cleanNamePart, joinName, splitName, MAX_NAME_PART } = require("../lib/profiles");
 
 module.exports = function registerAuth(ctx) {
-const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices, profiles } = ctx;
+const { app, supabase, supabaseAdmin, auth, isBanned, needUser, MSG, fail, friendlyAuthError, L, siteUrl, devices, profiles, emails } = ctx;
 
 // --- BANNED OR SUSPENDED ---
 // Supabase answers a banned person's sign-in / refresh with error code "user_banned" (its message is "User is banned").
 const isBanError = e => !!e && (String(e.code || "").toLowerCase() === "user_banned" || /\bbanned\b/i.test(String(e.message || "")));
-const bannedReply = res => res.status(403).json({ error: MSG.banned, code: "user_banned" });
+// `user` (when there is one) adds why and for how long, for the "Access revoked" page. Only ever sent to someone who has proved who they are.
+const bannedReply = (res, user) => res.status(403).json({ error: MSG.banned, code: "user_banned", ...(user && publicDetails(user) ? { revoked: publicDetails(user) } : {}) });
 
 // --- PHONE NUMBERS ---
-// Sign-up passes the phone to Supabase as user_metadata, which does NOT fill the account's real phone column (auth.users.phone).
-// So the server writes it there itself, in E.164 form, with the admin API. (The number is saved but not marked "confirmed": nobody
-// has proved it is theirs. An account's phone must be unique: if another account already has this number the save is refused and
-// the number stays in the profile only.)
-async function saveAuthPhone(userId, e164) {
-  try {
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, { phone: e164 });
-    if (error) { console.warn(`Could not save the phone number to auth.users for ${userId}: ${error.message}`); return false; }
-    return true;
-  } catch (e) { console.warn("Could not save the phone number to auth.users:", e && e.message ? e.message : e); return false; }
-}
-const phoneTried = new Set(); // accounts already tried since the server started, so a number Supabase refuses isn't retried on every sign-in
-// For accounts made before this existed: the number typed at sign-up is in user_metadata but not in auth.users.phone. Done in the
-// background at sign-in and session refresh, so nobody waits for it.
-function syncAuthPhone(user) {
-  if (!user || !user.id || user.phone || phoneTried.has(user.id)) return;
-  const e164 = toE164(user.user_metadata && user.user_metadata.phone);
-  if (!e164) return;
-  phoneTried.add(user.id);
-  if (phoneTried.size > 5000) phoneTried.delete(phoneTried.values().next().value);
-  // (profiles.ensure writes the WHOLE row: name, email and phone together. It used to write just { id, phone }, which made rows with a phone number and nothing else.)
-  // (the number goes into the profile even when Supabase Auth refuses it, e.g. because another account already has it: the profile is the app's own record)
-  saveAuthPhone(user.id, e164).then(() => profiles.ensure(user, { phone: e164 })).catch(() => {});
-}
-
+// A phone number is optional, and several accounts may share one. It is kept in the person's profile (and in their sign-up details),
+// and deliberately NOT written to Supabase's own phone column for the account: that column allows only one account per number,
+// which is the one thing that must not stop two people from signing up with the same one.
 
 // --- NEW-DEVICE EMAIL CHECK ---
 // A correct password from a browser the account hasn't confirmed yet (lib/devices.js) is not enough: the session Supabase just made
@@ -77,11 +57,10 @@ app.post("/auth/refresh", L.refresh, async (req, res) => {
     return res.status(rejected ? 401 : 503).json({ error: rejected ? MSG.session : "I couldn't refresh your session right now. Please try again in a moment." });
   }
   const refreshed = data.session && data.session.user;
-  if (isBanned(refreshed)) { // (Supabase normally refuses this itself; this is the safety net)
+  if (isBanned(refreshed)) { // (a suspension kept in app_metadata is not something Supabase refuses by itself: this is where it is turned away)
     Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(data.session.access_token, "global")).catch(() => {});
-    return bannedReply(res);
+    return bannedReply(res, refreshed);
   }
-  syncAuthPhone(refreshed);
   profiles.ensureOnce(refreshed); // an account with no (or half a) profile row gets a complete one
   res.json({ session: data.session });
 });
@@ -297,7 +276,6 @@ app.post("/auth/signup", L.signupIp, L.signupEmail, async (req, res) => {
     // sign-up to find out who has an account). Only a genuinely new account gets its phone number saved.
     const isNew = data.user && data.user.id && !(Array.isArray(data.user.identities) && data.user.identities.length === 0);
     if (isNew) {
-      if (phone) await saveAuthPhone(data.user.id, phone);
       // every new account gets a complete profile row (name, email, phone, preferred name), with or without a phone number
       await profiles.ensure({ ...data.user, email: data.user.email || email, user_metadata: { ...(data.user.user_metadata || {}), name, first_name: first, last_name: last, phone, preferred_name: preferredName } }, { name, preferred_name: preferredName, ...(phone ? { phone } : {}) }).catch(() => {});
     }
@@ -321,18 +299,17 @@ app.post("/auth/login", L.loginIp, L.loginEmail, async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: "Email and password are required." });
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    // Any VERIFIED email on the account works here (supabase/emails.sql): it is swapped for the account's primary address, which is the one Supabase knows.
+    const { data, error } = await supabase.auth.signInWithPassword({ email: await emails.resolveLoginEmail(email), password });
     if (error && isBanError(error)) return bannedReply(res);
     if (error) {
       console.log(`LOGIN ERROR MESSAGE: ${error.message} (status ${error.status})`);
       const unconfirmed = error.code === "email_not_confirmed" || /email not confirmed/i.test(error.message || "");
       return res.status(400).json({ error: friendlyAuthError(error, "I couldn't sign you in. Please check your details and try again."), ...(unconfirmed ? { needsConfirmation: true } : {}) });
     }
-    if (isBanned(data.user)) { // (Supabase normally refuses this itself; this is the safety net)
-      Promise.resolve().then(() => supabaseAdmin.auth.admin.signOut(data.session.access_token, "global")).catch(() => {});
-      return bannedReply(res);
-    }
-    syncAuthPhone(data.user);
+    // A suspended or banned account gets no sign-in. But the person is not told why yet: they still have to prove it is them by typing
+    // the emailed code (a trusted browser does not skip this one), and only then see the "Access revoked" page (see /auth/verify-code).
+    if (readSuspension(data.user)) return requireDeviceCode(req, res, data);
     profiles.ensureOnce(data.user);
     if (devices.enabled) {
       let known = false;

@@ -1838,7 +1838,7 @@
 
   // Exposed for testing / other scripts
   window.agent1102Render = {
-    renderMathText, buildStudyChart,
+    renderMathText, buildStudyChart, renderInto,
     normalizeChartSpec, responseToText, chunkText, parseImageRequest, parseImageEditRequest,
     parseAttachedFiles, historyTitle, escapeHtml, mathToSpeech, speakableText, extractMath, fileChipIcon,
     buildLinkCard, renderDraft, tidyDraft, webImagesText, buildWebImages,

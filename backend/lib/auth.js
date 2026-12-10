@@ -5,19 +5,15 @@
 //  locally doesn't prove it's real). Asking Supabase every time is slow, so a token that Supabase has
 //  already vouched for is remembered for a short while (never longer than the token itself lives).
 //
-//  Bans: Supabase only stops a banned person from signing in or refreshing. A token they already hold keeps working until it
-//  runs out (up to an hour), and Supabase's own endpoints do not turn it away. So the app has to check `banned_until` itself,
-//  on the user Supabase just vouched for (isBanned below). The cache is kept short so a new ban is noticed within a minute.
+//  Bans: a token a banned person already holds keeps working until it runs out (up to an hour), and Supabase's own endpoints do
+//  not turn it away. So the app checks the suspension itself, on the user Supabase just vouched for (isBanned below). The cache is kept short so a new ban is noticed within a minute.
 // ============================================================
 "use strict";
 
-// true while the account is banned or suspended (Supabase: banned_until is a date in the future)
-function isBanned(user) {
-  const until = user && user.banned_until;
-  if (!until) return false;
-  const t = Date.parse(until);
-  return Number.isFinite(t) && t > Date.now();
-}
+// true while the account is banned or suspended. A suspension lives in app_metadata.suspension (with the reason, see lib/suspension.js);
+// older ones are Supabase's banned_until. Both count.
+const { isSuspended } = require("./suspension");
+const isBanned = user => isSuspended(user);
 
 function createAuth(supabase, { ttlMs = 60 * 1000, maxEntries = 500, rejectTtlMs = 30 * 1000, maxRejected = 1000 } = {}) {
   const cache = new Map();    // token -> { user, until }

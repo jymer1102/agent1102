@@ -1,10 +1,12 @@
 // Toast
   function showToast(msg) {
   const toast = document.createElement("div");
-  toast.style.cssText = "position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--accent);color:white;padding:0.6rem 1.2rem;border-radius:12px;font-size:0.9rem;z-index:9999;animation:fadeout 0.3s ease 2.7s forwards";
-  
-  toast.innerHTML = msg; 
-  
+  // Where it sits stays here; how it looks (page colour behind, #4faafe text, a green check) is the .toast rule in style.css
+  toast.className = "toast";
+  toast.style.cssText = "position:fixed;bottom:80px;left:50%;transform:translateX(-50%);z-index:9999;animation:fadeout 0.3s ease 2.7s forwards";
+
+  toast.innerHTML = msg;
+
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
 }

@@ -46,7 +46,7 @@
   <link rel="preload" as="image" href="images/cursor/text-select.cur" />
   <link rel="preload" as="image" href="images/cursor/unavailable.cur" />
   <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
-  <link rel="stylesheet" href="style.css?v=20261206b" />
+  <link rel="stylesheet" href="style.css?v=20261209a" />
 </head>
 
 <body>
@@ -86,10 +86,27 @@
         <span style="color:var(--text-muted);font-size:0.8rem">or</span>
         <div style="flex:1;height:1px;background:var(--border)"></div>
       </div>
-      <button class="primary" id="discord-btn" style="background:#5865F2"><i class="fa-brands fa-discord"></i> Continue with Discord</button>
-      <button class="primary" id="github-btn" style="background:#333"><i class="fa-brands fa-github"></i> Continue with GitHub</button>
+      <button class="primary social" id="discord-btn" style="background:#5865F2"><i class="fa-brands fa-discord"></i> Continue with Discord</button>
+      <button class="primary social" id="github-btn" style="background:#333"><i class="fa-brands fa-github"></i> Continue with GitHub</button>
     </div>
+    <p class="auth-embed-note" id="auth-embed-note" hidden>Discord and GitHub sign-in can't open inside another website. <a href="/" target="_blank" rel="noopener">Open agent1102 in its own tab</a> to use them.</p>
     <button class="auth-toggle" id="auth-toggle">Don't have an account? Sign up</button>
+  </div>
+</div>
+
+<!-- Shown (instead of the app) when a suspended or banned person has signed in and typed their emailed code: what happened, for how long, and why. -->
+<div id="revoked-screen" hidden>
+  <div class="revoked-box" role="alert">
+    <div class="revoked-icon" aria-hidden="true"><i class="fa-solid fa-ban"></i></div>
+    <h1>Access revoked</h1>
+    <p class="revoked-status" id="revoked-status"></p>
+    <dl class="revoked-facts">
+      <div><dt>Status</dt><dd id="revoked-kind"></dd></div>
+      <div><dt>How long</dt><dd id="revoked-duration"></dd></div>
+      <div><dt>Why</dt><dd id="revoked-reason"></dd></div>
+    </dl>
+    <p class="revoked-help">If you think this is a mistake, please contact the site owner.</p>
+    <button type="button" id="revoked-back" class="primary">Back to sign in</button>
   </div>
 </div>
 
@@ -126,6 +143,20 @@
   </header>
   <!-- The image button in the header opens this. No "capture" attribute, so the phone or computer shows its own picker (take a photo, photo library, files). js/chatbackground.js -->
   <input type="file" id="chat-bg-input" accept="image/*,.heic,.heif,.svg,.avif" style="display:none" />
+  <!-- The image button opens this: add a picture, or change / remove the one that is there -->
+  <div class="modal-overlay" id="chat-bg-modal">
+    <div class="modal-box bg-box" role="dialog" aria-modal="true" aria-labelledby="chat-bg-title">
+      <h2 id="chat-bg-title">Chat background</h2>
+      <div class="bg-preview" id="chat-bg-preview" hidden></div>
+      <p class="field-note" id="chat-bg-text"></p>
+      <div class="bg-actions">
+        <button type="button" id="chat-bg-add" class="modal-btn primary">Add image</button>
+        <button type="button" id="chat-bg-change" class="modal-btn primary">Change image</button>
+        <button type="button" id="chat-bg-remove" class="modal-btn danger-outline">Remove image</button>
+        <button type="button" id="chat-bg-cancel" class="modal-btn subtle">Cancel</button>
+      </div>
+    </div>
+  </div>
   <div id="chat"></div>
   <div id="input-area">
     <div id="preview-area">
@@ -193,32 +224,41 @@
           <p class="field-note">The AI will call you this. Leave it empty and save if you'd rather it didn't use a name.</p>
         </div>
 
-        <div class="field">
-          <label for="profile-email">Email</label>
-          <p class="field-note">Account email: <strong id="profile-email-current">&mdash;</strong></p>
-          <p class="field-note pending" id="profile-email-pending" hidden>Waiting for you to confirm <strong id="profile-email-pending-address"></strong>. Open the link in the email I sent there to finish. Your email stays the same until you do.</p>
+        <div class="field" id="emails-field">
+          <label for="email-add-input">Emails</label>
+          <p class="field-note">You can sign in with any verified email. Your <strong>primary</strong> email is the one I send emails to: <strong id="profile-email-current">&mdash;</strong></p>
+          <ul class="email-list" id="email-list" aria-label="Your emails"></ul>
           <div class="field-row">
-            <input type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" id="profile-email" class="modal-input" placeholder="New email address" />
-            <button type="button" id="save-email" class="modal-btn primary">Send confirmation</button>
+            <input type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" id="email-add-input" class="modal-input" placeholder="Add another email" />
+            <button type="button" id="email-add" class="modal-btn primary">Add email</button>
           </div>
+          <p class="field-note" id="email-note">I'll email a code to the new address. It can only be used to sign in once you've typed that code.</p>
         </div>
 
-        <div class="field">
-          <label for="profile-password">Password</label>
-          <div class="pw-wrap" id="profile-password-current-wrap">
-            <input type="password" id="profile-password-current" class="modal-input" autocomplete="current-password" placeholder="Current password" aria-label="Current password" />
-            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+        <div class="field" id="password-field">
+          <label for="password-open">Password</label>
+          <div>
+            <button type="button" id="password-open" class="modal-btn primary" aria-expanded="false" aria-controls="password-form">Change password</button>
           </div>
-          <div class="pw-wrap">
-            <input type="password" id="profile-password" class="modal-input" autocomplete="new-password" placeholder="New password" />
-            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+          <div id="password-form" hidden>
+            <div class="pw-wrap" id="profile-password-current-wrap">
+              <input type="password" id="profile-password-current" class="modal-input" autocomplete="current-password" placeholder="Current password" aria-label="Current password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="pw-wrap">
+              <input type="password" id="profile-password" class="modal-input" autocomplete="new-password" placeholder="New password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="pw-wrap">
+              <input type="password" id="profile-password-confirm" class="modal-input" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="field-row name-actions">
+              <button type="button" id="save-password" class="modal-btn primary">Save new password</button>
+              <button type="button" id="cancel-password" class="modal-btn subtle">Cancel</button>
+            </div>
+            <p class="field-note">To keep your account safe, I'll email you a code to confirm it's you. You only need to enter it once each time you sign in.</p>
           </div>
-          <div class="pw-wrap">
-            <input type="password" id="profile-password-confirm" class="modal-input" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password" />
-            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fa-solid fa-eye"></i></button>
-          </div>
-          <button type="button" id="save-password" class="modal-btn primary">Change password</button>
-          <p class="field-note">To keep your account safe, I'll email you a code to confirm it's you. You only need to enter it once each time you sign in.</p>
         </div>
 
         <p id="profile-msg" class="settings-msg" role="status" aria-live="polite"></p>
@@ -323,31 +363,31 @@
   <div id="backpack-egg-label"><i class="fa-solid fa-bomb"></i> ALLAHU AKBAR <i class="fa-solid fa-bomb"></i></div>
 </div>
 
-<script src="js/fetchguard.js?v=20261112a"></script>
+<script src="js/fetchguard.js?v=20261209a"></script>
 <script src="js/session.js?v=20261203a"></script>
 <script src="js/config.js?v=20261205b"></script>
-<script src="js/utils.js?v=20261017a"></script>
-<script src="js/render.js?v=20261206c"></script>
+<script src="js/utils.js?v=20261209a"></script>
+<script src="js/render.js?v=20261209a"></script>
 <script src="js/copy.js?v=20261029a"></script>
 <script src="js/zip.js?v=20261030a"></script>
 <script src="js/mathviz.js?v=20261020a"></script>
-<script src="js/study.js?v=20261111a"></script>
+<script src="js/study.js?v=20261209a"></script>
 <script src="js/stream.js?v=20261029a"></script>
-<script src="js/commands.js?v=20261203a"></script>
+<script src="js/commands.js?v=20261209a"></script>
 <script src="js/codedialog.js?v=20261125a"></script>
-<script src="js/auth.js?v=20261206a"></script>
-<script src="js/profile.js?v=20261205b"></script>
-<script src="js/settings.js?v=20261205b"></script>
+<script src="js/auth.js?v=20261209a"></script>
+<script src="js/profile.js?v=20261209a"></script>
+<script src="js/settings.js?v=20261209a"></script>
 <script src="js/announcements.js?v=20261120a"></script>
-<script src="js/admin.js?v=20261120a"></script>
+<script src="js/admin.js?v=20261209a"></script>
 <script src="js/ui.js?v=20261206a"></script>
 <script src="js/sendstate.js?v=20261020a"></script>
 <script src="js/cursorstate.js?v=20261125a"></script>
 <script src="js/resizegrip.js?v=20261125c"></script>
 <script src="js/voice-viz.js?v=20261111a"></script>
-<script src="js/chat.js?v=20261111a"></script>
+<script src="js/chat.js?v=20261209a"></script>
 <script src="js/tables.js?v=20261029a"></script>
-<script src="js/chatbackground.js?v=20261206a"></script>
+<script src="js/chatbackground.js?v=20261209a"></script>
 <script src="js/easter-eggs.js?v=20261206a"></script>
 <script src="js/glow.js?v=20261124a"></script>
 <script src="js/reicon.js?v=20261108a"></script>

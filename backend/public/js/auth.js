@@ -41,10 +41,43 @@
   const BANNED = "This account has been banned or suspended, so it can't be used right now. If you think this is a mistake, please contact the site owner.";
   window.addEventListener("agent1102:banned", (e) => {
     if (!userToken) return; // on the sign-in screen the sign-in itself shows the reason
-    const message = (e.detail && e.detail.message) || BANNED;
-    showAuth();
+    showRevoked(e.detail && e.detail.revoked);
+  });
+
+  // ---- The "Access revoked" page ----
+  // Shown to someone who is suspended or banned: after they sign in and type their emailed code (so it is really them), or when the server turns
+  // away a sign-in they already had. It says which it is, for how long, and the message the admin wrote. `details` = { status, permanent, until, reason }
+  // from the server, or nothing at all (then it just says access was revoked).
+  const revokedScreen = document.getElementById("revoked-screen");
+  function describeRemaining(untilMs) {
+    const mins = Math.max(0, Math.round((untilMs - Date.now()) / 60000));
+    if (mins < 60) return "less than an hour left";
+    const hours = Math.round(mins / 60);
+    if (hours < 48) return `about ${hours} hour${hours === 1 ? "" : "s"} left`;
+    const days = Math.round(hours / 24);
+    return `about ${days} days left`;
+  }
+  function showRevoked(details) {
+    showAuth(); // signs out everything on this page and puts the sign-in screen back...
+    authScreen.style.display = "none"; // ...which is then covered by this page
+    const d = details && typeof details === "object" ? details : null;
+    const banned = !!d && d.status === "banned", known = !!d && (d.status === "banned" || d.status === "suspended");
+    document.getElementById("revoked-status").textContent = known
+      ? `Your account has been ${banned ? "banned" : "suspended"}, so you can't use agent1102 right now.`
+      : "Your access to agent1102 has been revoked, so you can't use it right now.";
+    document.getElementById("revoked-kind").textContent = known ? (banned ? "Banned" : "Suspended") : "Suspended or banned";
+    const untilMs = d && d.until ? Date.parse(d.until) : NaN;
+    document.getElementById("revoked-duration").textContent = d && d.permanent ? "For good (there is no end date)"
+      : Number.isFinite(untilMs) ? `Until ${new Date(untilMs).toLocaleString([], { dateStyle: "long", timeStyle: "short" })} (${describeRemaining(untilMs)})`
+      : "Not available";
+    document.getElementById("revoked-reason").textContent = d ? (String(d.reason || "").trim() || "No reason was given.") : "Not available";
+    revokedScreen.hidden = false;
+    document.getElementById("revoked-back").focus();
+  }
+  document.getElementById("revoked-back").addEventListener("click", () => {
+    revokedScreen.hidden = true;
+    authScreen.style.display = "flex";
     setMode("signin");
-    setAuthMessage(message);
   });
   // While signed in, ask the server every 20 seconds (and when you come back to the tab) whether this account is still allowed. That is
   // what signs a banned person out even if they are just sitting on the page.
@@ -77,6 +110,11 @@
   document.getElementById("discord-btn").addEventListener("click", () => { agent1102Session.begin(authStay.checked); window.location.href = `${BACKEND_URL}/auth/oauth/discord`; });
   document.getElementById("github-btn").addEventListener("click", () => { agent1102Session.begin(authStay.checked); window.location.href = `${BACKEND_URL}/auth/oauth/github`; });
 
+  // Inside someone else's page (an <iframe>) the Discord and GitHub sign-in pages refuse to open, so there only email sign-in is offered, with a link to the site itself.
+  const embedded = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
+  const embedNote = document.getElementById("auth-embed-note");
+  if (embedded) document.body.classList.add("embedded");
+
   // The sign-in box has four modes, and this one function decides what each of them shows:
   //   signin  email + password                 signup  first + last name, preferred name (optional), phone (optional), email, password + confirm
   //   forgot  email only: emails a reset link  reset   a new password + confirm, after opening that link
@@ -97,7 +135,8 @@
     authPasswordWrap.style.display = forgot ? "none" : "flex";
     authConfirmWrap.style.display = signup || reset ? "flex" : "none";
     authStayLabel.style.display = plain ? "flex" : "none";
-    authSocial.style.display = plain ? "flex" : "none";
+    authSocial.style.display = plain && !embedded ? "flex" : "none"; // Discord and GitHub won't open inside someone else's frame (see below)
+    if (embedNote) embedNote.hidden = !(plain && embedded);
     authForgot.hidden = next !== "signin";
     authResend.hidden = true; // only offered when a confirmation email is what's missing
     authToggle.style.display = reset ? "none" : "";
@@ -172,13 +211,17 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error || !data.session) {
           const err = new Error(data.error || "That code isn't right, or it has expired. Check your newest email, or ask for a new code.");
-          if (data.code === "user_banned") err.closeDialog = true; // nothing more to try: close and show the reason
+          if (data.code === "user_banned") { err.closeDialog = true; err.banned = true; err.revoked = data.revoked || null; } // the code was right: close, and show the "Access revoked" page
           throw err;
         }
         return data;
       },
     });
-    if (!outcome.ok) { if (outcome.error) setAuthMessage(outcome.error.message); return; }
+    if (!outcome.ok) {
+      if (outcome.error && outcome.error.banned) return showRevoked(outcome.error.revoked);
+      if (outcome.error) setAuthMessage(outcome.error.message);
+      return;
+    }
     const { session, user } = outcome.result;
     if (signup || login) return completeSignIn({ session, user }, "");
     // a reset code was accepted: the same thing the reset-password link does (this tab only, and only to set the new password)
@@ -312,6 +355,7 @@
   }
 
   function showAuth() {
+    const revoked = document.getElementById("revoked-screen"); if (revoked) revoked.hidden = true; // (showRevoked puts it back right after)
     agent1102CodeDialog.close();         // no code window left open over the sign-in screen
     if (window.agent1102Admin) agent1102Admin.reset();                 // the admin button and window belong to the account that just left
     if (window.agent1102Announcements) agent1102Announcements.clear();

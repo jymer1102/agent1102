@@ -1,4 +1,4 @@
-// Chat backgrounds (GET / POST /chat-background).
+// Chat backgrounds (GET / POST / DELETE /chat-background).
 //
 // The picture behind someone's chat. It is stored exactly as uploaded (except HEIC photos, which become JPEG so every browser can
 // show them) in the public "chat-backgrounds" Supabase Storage bucket. One row per person in the chat_backgrounds table says whose
@@ -96,6 +96,17 @@ app.post("/chat-background", needUser, L.chatBackground, express.raw({ type: UPL
   // Only one background per person is kept, so storage doesn't grow with every change.
   removeChatBackgrounds(userId, filePath).catch(err => console.warn("Chat background cleanup failed:", err.message));
   res.json({ success: true, background: { image_url, content_type: type } });
+});
+
+// Remove the picture (the image button's window: "Remove image"). Safe to call when there is none.
+app.delete("/chat-background", needUser, async (req, res) => {
+  const user = req.user, userId = user.id;
+  const { error } = await supabaseAdmin.from(TABLE).delete().eq("user_id", userId);
+  if (error && !tableMissing(error)) return fail(res, 500, MSG.generic, error);
+  await removeChatBackgrounds(userId).catch(err => console.warn("Chat background cleanup failed:", err.message));
+  const profileErr = await profiles.ensure(user, { chat_background_url: null }).catch(e => e); // (the database also does this itself, see supabase/schema.sql)
+  if (profileErr) console.warn("Could not clear the chat background on the profile:", profileErr.message || profileErr);
+  res.json({ success: true, background: null });
 });
 
 // used by routes/auth.js when an account is deleted (Storage isn't reached by the database's cascade)

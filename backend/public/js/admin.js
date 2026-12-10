@@ -109,11 +109,12 @@
       <h3 class="settings-h">${esc(u.name || u.email || "Account")} ${statusBadge(u)}</h3>
       <dl class="admin-facts">
         <dt>Email</dt><dd>${esc(u.email || "none")}</dd>
-        <dt>Phone</dt><dd>${esc(u.phone || "none")}${u.phone && !u.phone_in_auth ? ' <span class="field-note">(not yet saved on the account)</span>' : ""}</dd>
+        <dt>Phone</dt><dd>${esc(u.phone || "none")}</dd>
         <dt>Signed up</dt><dd>${esc(when(u.created_at))} via ${esc(u.provider)}</dd>
         <dt>Last sign-in</dt><dd>${esc(when(u.last_sign_in_at))}</dd>
         <dt>Account id</dt><dd><code>${esc(u.id)}</code></dd>
-        ${sus ? `<dt>${u.status === "banned" ? "Banned" : "Suspended"} until</dt><dd>${u.status === "banned" ? "further notice" : esc(when(u.banned_until))}</dd>` : ""}
+        ${sus ? `<dt>${u.status === "banned" ? "Banned" : "Suspended"} until</dt><dd>${u.status === "banned" ? "further notice" : esc(when(u.banned_until))}</dd>
+        <dt>Reason shown</dt><dd class="admin-reason">${u.reason ? esc(u.reason) : '<span class="field-note">No reason was given.</span>'}</dd>` : ""}
       </dl>
       <div class="field-row">
         <button type="button" class="modal-btn primary" id="admin-ask-user"><i class="fa-solid fa-wand-magic-sparkles"></i> Ask AI about this user</button>
@@ -122,7 +123,9 @@
       ${u.admin ? '<p class="field-note">This is an admin account, so it can\'t be suspended from here.</p>' : sus ? "" : `<div class="field admin-suspend"><label for="admin-sus-len">Suspend this account</label>
         <div class="field-row"><select id="admin-sus-len" class="modal-input"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="permanent">Permanently (ban)</option></select>
         <button type="button" class="modal-btn danger-solid" id="admin-suspend">Suspend</button></div>
-        <p class="field-note">They are signed out right away and see a banned message if they try to sign in. Lift it any time.</p></div>`}
+        <label for="admin-sus-reason" class="field-note">Message for them (optional)</label>
+        <textarea id="admin-sus-reason" class="modal-input" rows="3" maxlength="500" placeholder="Why is this account being suspended? They will read this."></textarea>
+        <p class="field-note">They are signed out right away. If they try to sign in, they type their emailed code as usual and then see an "Access revoked" page that says whether they are suspended or banned, for how long, and your message. Lift it any time.</p></div>`}
       <p id="admin-msg" class="settings-msg" role="status" aria-live="polite"></p>
       <h3 class="settings-h"><i class="fa-solid fa-comments"></i> Chats (${d.chats.length})</h3>
       <ul class="admin-list">${d.chats.length ? d.chats.map(c => `<li><button type="button" class="admin-row admin-chat" data-chat="${esc(c.id)}"><div class="admin-row-main"><strong>${esc(c.title)}</strong><span class="field-note">${esc(day(c.updated_at || c.created_at))} &middot; ${c.messages} message(s)${c.preview ? " &middot; " + esc(c.preview) : ""}</span></div><i class="fa-solid fa-chevron-right"></i></button></li>`).join("") : '<li class="field-note">No saved chats.</li>'}</ul>
@@ -137,7 +140,8 @@
       const v = document.getElementById("admin-sus-len").value;
       if (!confirm(v === "permanent" ? `Ban ${u.email || "this account"} permanently?` : `Suspend ${u.email || "this account"} for ${v} day(s)?`)) return;
       sb.disabled = true; say(msg, "Working...");
-      try { await api("POST", `/admin/users/${encodeURIComponent(u.id)}/suspend`, v === "permanent" ? { permanent: true } : { days: Number(v) }); userDetail(u.id); }
+      const reason = document.getElementById("admin-sus-reason").value.trim();
+      try { await api("POST", `/admin/users/${encodeURIComponent(u.id)}/suspend`, { ...(v === "permanent" ? { permanent: true } : { days: Number(v) }), reason }); userDetail(u.id); }
       catch (e) { say(msg, e.message, "err"); sb.disabled = false; }
     });
     const ub = document.getElementById("admin-unban");
@@ -146,6 +150,14 @@
       try { await api("POST", `/admin/users/${encodeURIComponent(u.id)}/unban`); userDetail(u.id); }
       catch (e) { say(msg, e.message, "err"); ub.disabled = false; }
     });
+  }
+
+  // The AI's answer drawn the way chat answers are: Markdown (headings, lists, tables) and LaTeX. Plain text if the page's renderer isn't there.
+  function showAnswer(node, text) {
+    const R = window.agent1102Render;
+    node.textContent = "";
+    if (R && R.renderInto) { node.classList.add("msg-content-body"); R.renderInto(node, text); }
+    else { node.classList.remove("msg-content-body"); node.style.whiteSpace = "pre-wrap"; node.textContent = text; }
   }
 
   async function chatView(userId, chatId) {
@@ -157,6 +169,8 @@
         <h3 class="settings-h">${esc(chat.title)}</h3><p class="field-note">${esc(chat.author ? "By " + chat.author + " · " : "")}${esc(when(chat.created_at))}</p>
         <div class="admin-chat-log">${chat.messages.map(m => `<div class="admin-msg ${m.role}"><span class="admin-msg-who">${m.role === "user" ? "User" : "AI"}</span><div class="admin-msg-text">${esc(m.text)}</div></div>`).join("") || '<p class="field-note">This chat is empty.</p>'}</div></section>`;
       document.getElementById("admin-back").addEventListener("click", () => userDetail(userId));
+      // what the AI wrote is drawn with its formatting (tables, lists, math); what the person typed stays exactly as typed
+      body.querySelectorAll(".admin-msg:not(.user) .admin-msg-text").forEach((node, i) => { const ai = chat.messages.filter(m => m.role !== "user")[i]; if (ai) showAnswer(node, ai.text); });
     } catch (e) { body.innerHTML = `<section class="settings-page"><button type="button" class="modal-btn subtle" id="admin-back">Back</button><p class="settings-msg err">${esc(e.message)}</p></section>`; document.getElementById("admin-back").addEventListener("click", () => userDetail(userId)); }
   }
 
@@ -219,7 +233,7 @@
       go.disabled = true; out.hidden = true; say(msg, "Reading the chats...");
       try {
         const r = await api("POST", "/admin/ask", { question, ...(askUser ? { userId: askUser.id } : {}) });
-        out.textContent = r.answer; out.hidden = false;
+        showAnswer(out, r.answer); out.hidden = false;
         say(msg, `Read ${r.chatsRead} chat(s)${r.truncated ? " (older ones were left out to fit)" : ""}. It only sees what people typed, and it can be wrong, so check anything important.`);
       } catch (e) { say(msg, e.message, "err"); }
       go.disabled = false;
