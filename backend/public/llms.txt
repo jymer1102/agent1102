@@ -1,0 +1,15 @@
+# agent1102
+
+> agent1102 is a personal AI assistant by jymer1102 for chat, study help, graphs and games.
+
+Using the assistant requires a free account.
+
+## Pages
+- [Home](https://agent1102.jymer1102.com/): the assistant
+- [T-Rex](https://agent1102.jymer1102.com/trex): browser game
+- [Pac-Man](https://agent1102.jymer1102.com/pacman): browser game
+
+## Legal
+- [Terms of Use](https://agent1102.jymer1102.com/terms)
+- [Privacy Policy](https://agent1102.jymer1102.com/privacy)
+- [Cookies](https://agent1102.jymer1102.com/cookies)
