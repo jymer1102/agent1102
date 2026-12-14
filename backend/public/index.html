@@ -4,28 +4,28 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
   <title>agent1102</title>
-  <link rel="icon" type="image/png" href="images/favicon/favicon.png" />
-  <link rel="apple-touch-icon" href="images/favicon/favicon.png" />
+<meta name="description" content="agent1102 is a personal AI assistant by jymer1102 for chat, study help, graphs and games.">
+<link rel="canonical" href="https://agent1102.jymer1102.com/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="agent1102">
+<meta property="og:title" content="agent1102">
+<meta property="og:description" content="agent1102 is a personal AI assistant by jymer1102 for chat, study help, graphs and games.">
+<meta property="og:url" content="https://agent1102.jymer1102.com/">
+<meta property="og:image" content="https://agent1102.jymer1102.com/images/favicon/icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="agent1102">
+<meta name="twitter:description" content="agent1102 is a personal AI assistant by jymer1102 for chat, study help, graphs and games.">
+<meta name="twitter:image" content="https://agent1102.jymer1102.com/images/favicon/icon-512.png">
+<meta name="theme-color" content="#0a0a0c">
+<link rel="manifest" href="/site.webmanifest">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "agent1102", "url": "https://agent1102.jymer1102.com/", "description": "agent1102 is a personal AI assistant by jymer1102 for chat, study help, graphs and games.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Web"}</script>
+  <link rel="icon" type="image/png" href="images/favicon/icon-192.png" />
+  <link rel="apple-touch-icon" href="images/favicon/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="agent1102" />
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="agent1102" />
-  <meta property="og:title" content="agent1102" />
-  <meta property="og:description" content="agent1102 — your personal AI assistant by jymer1102." />
-  <meta property="og:url" content="https://agent1102.jymer1102.com" />
-  <!-- Social preview = the favicon itself (images/favicon/favicon.png, 658x658 square) -->
-  <meta property="og:image" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
-  <meta property="og:image:secure_url" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
-  <meta property="og:image:width" content="658" />
-  <meta property="og:image:height" content="658" />
-  <meta property="og:image:alt" content="agent1102 logo" />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="agent1102" />
-  <meta name="twitter:description" content="agent1102 — your personal AI assistant by jymer1102." />
-  <meta name="twitter:image" content="https://agent1102.jymer1102.com/images/favicon/favicon.png" />
-  <meta name="twitter:image:alt" content="agent1102 logo" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -48,6 +48,8 @@
   <link rel="preload" as="image" href="images/cursor/handwriting.cur" />
   <script src="js/accent.js?v=20261213a"></script>
   <link rel="stylesheet" href="style.css?v=20261213a" />
+<link rel="stylesheet" href="/consent.css">
+<script src="/js/consent.js" defer></script>
 </head>
 
 <body>
@@ -92,6 +94,7 @@
     </div>
     <p class="auth-embed-note" id="auth-embed-note" hidden>Discord and GitHub sign-in can't open inside another website. <a href="/" target="_blank" rel="noopener">Open agent1102 in its own tab</a> to use them.</p>
     <button class="auth-toggle" id="auth-toggle">Don't have an account? Sign up</button>
+    <nav class="legal-links" aria-label="Legal"><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/cookies">Cookies</a></nav>
   </div>
 </div>
 
@@ -122,6 +125,7 @@
     </div>
     <div id="sidebar-list"></div>
     <div id="sidebar-footer">
+    <nav class="legal-links" aria-label="Legal"><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/cookies">Cookies</a></nav>
       <button id="settings-btn" title="Settings" aria-label="Open settings" aria-haspopup="dialog">
         <span class="settings-avatar">
           <img id="profile-icon" src="" alt="" style="display:none" />
@@ -252,7 +256,7 @@
         <p id="profile-msg" class="settings-msg" role="status" aria-live="polite"></p>
       </section>
 
-      <!-- ===== Personalization ===== -->
+      <!-- ===== AI ===== -->
       <section class="settings-page" id="page-personalization" role="tabpanel" aria-labelledby="tab-personalization" hidden>
         <div class="field">
           <label for="accent-color">Accent color</label>
@@ -275,8 +279,6 @@
           </div>
         </div>
       </section>
-
-      <!-- ===== AI ===== -->
       <section class="settings-page" id="page-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
         <h3 class="settings-h"><i class="fa-solid fa-brain fa-keep"></i> AI</h3>
 
