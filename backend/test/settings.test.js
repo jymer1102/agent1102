@@ -84,7 +84,7 @@ const openSettings = async (app, page) => {
     assert(app.$("#settings-modal").classList.contains("open"));
     assert.deepStrictEqual([...app.w.document.querySelectorAll("#settings-modal .settings-tab")].map(b => txt(b)), ["Profile", "Personalization", "AI", "Danger Zone"]);
     assert.strictEqual(app.$("#tab-profile").getAttribute("aria-selected"), "true");
-    assert(!app.$("#page-profile").hidden && app.$("#page-ai").hidden && app.$("#page-danger").hidden);
+    assert(!app.$("#page-profile").hidden && app.$("#page-personalization").hidden && app.$("#page-ai").hidden && app.$("#page-danger").hidden);
     assert(app.$("#tab-danger").classList.contains("danger") && app.$("#page-danger .settings-h").classList.contains("danger"));
     for (const p of ["profile", "ai", "danger"]) assert(app.$("#page-" + p + " .settings-h svg, #page-" + p + " .settings-h i"), p + " page has its icon next to its title");
   }));
@@ -106,6 +106,16 @@ const openSettings = async (app, page) => {
     assert(!app.$("#page-danger").hidden && app.$("#tab-danger").getAttribute("aria-selected") === "true");
     app.$("#tab-danger").dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     assert(!app.$("#page-profile").hidden, "wraps around to Profile");
+  }));
+  await t("the Personalization tab opens its own page instead of bouncing back to Profile", () => withApp({ routes: baseRoutes() }, async app => {
+    await openSettings(app);
+    app.$("#tab-personalization").click();
+    assert.strictEqual(app.$("#tab-personalization").getAttribute("aria-selected"), "true");
+    assert.strictEqual(app.$("#tab-profile").getAttribute("aria-selected"), "false");
+    assert(!app.$("#page-personalization").hidden, "Personalization page is showing");
+    assert(app.$("#page-profile").hidden && app.$("#page-ai").hidden && app.$("#page-danger").hidden, "the other pages are hidden");
+    app.$("#tab-personalization").dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert(!app.$("#page-ai").hidden, "ArrowRight goes on to AI");
   }));
   await t("Escape, the close button and a tap outside all close it", () => withApp({}, async app => {
     await openSettings(app);
