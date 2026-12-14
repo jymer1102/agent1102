@@ -13,6 +13,7 @@ function readEggs(meta) {
   return {
     dino: e.dino === true,
     pacman: e.pacman === true,
+    zombified: e.zombified === true,
   };
 }
 
@@ -32,6 +33,7 @@ app.post("/easter-eggs", async (req, res) => {
     // once found, always found: unlocks can be added but never taken away
     dino: current.dino || incoming.dino === true,
     pacman: current.pacman || incoming.pacman === true,
+    zombified: current.zombified || incoming.zombified === true,
   });
   const current = readEggs(user.user_metadata);
   const merged = mergeEggs(current);
