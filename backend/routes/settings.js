@@ -53,6 +53,19 @@ module.exports = function (ctx) {
     res.json({ color: color && color.toLowerCase() });
   });
 
+  // The cookie popup answer follows the account (kept in Supabase auth metadata, so there is no SQL to run)
+  const COOKIE_CHOICES = ["all", "essential"];
+  app.get("/settings/cookies", needUser, (req, res) => {
+    const saved = (req.user.user_metadata || {}).cookie_consent;
+    res.set("Cache-Control", "no-store").json({ choice: COOKIE_CHOICES.includes(saved) ? saved : null });
+  });
+  app.post("/settings/cookies", needUser, L.settings, async (req, res) => {
+    const choice = req.body && req.body.choice;
+    if (!COOKIE_CHOICES.includes(choice)) return res.status(400).json({ error: "That isn't a cookie choice." });
+    await ctx.userMeta.patch(req.user.id, { cookie_consent: choice });
+    res.json({ choice });
+  });
+
   app.get("/settings", needUser, async (req, res) => {
     send(res, await userSettings.load(req.user.id));
   });
