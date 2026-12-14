@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>T-Rex</title>
     <link rel="stylesheet" href="index.css">
+    <script src="/js/accent.js?v=20261213a"></script>
     <script src="/js/gamescore.js?v=20261205a"></script>
     <script src="index.js"></script>
     <link rel="icon" type="image/png" href="./assets/favicon.png">
@@ -76,9 +77,9 @@
     <style>
       /* same branded cursor as the main app (these pages open in their own tab) */
       @media (any-pointer: fine) {
-        html, body, body * { cursor:url('/images/cursor/arrow.cur'), default; }
-        a, a *, button, button * { cursor:url('/images/cursor/pointer.cur'), pointer; }
-        button:disabled, button:disabled * { cursor:url('/images/cursor/unavailable.cur'), not-allowed; }
+        html, body, body * { cursor:var(--cur-arrow, url('/images/cursor/arrow.cur'), default); }
+        a, a *, button, button * { cursor:var(--cur-pointer, url('/images/cursor/pointer.cur'), pointer); }
+        button:disabled, button:disabled * { cursor:var(--cur-unavailable, url('/images/cursor/unavailable.cur'), not-allowed); }
       }
     </style>
 </head>
