@@ -345,6 +345,7 @@
     appEl.style.display = "flex";
     if (tokenSecondsLeft(userToken) < 300) await refreshToken(); // only renew when it's about to expire
     if (!userToken) return; // the refresh was rejected and showAuth() already ran
+    if (window.agent1102Consent) window.agent1102Consent.sync(); // the cookie choice follows the account too
     loadProfile(); // fetches the saved profile picture; not awaited so the chat isn't held up
     if (window.agent1102Accent) window.agent1102Accent.load(BACKEND_URL, userToken);
     if (typeof loadEasterEggs === "function") loadEasterEggs(); // unlocked easter eggs follow the account; also not awaited
