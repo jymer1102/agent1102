@@ -19,13 +19,19 @@
   // Clear all chats
   clearAllBtn.addEventListener("click", async () => {
     if (!confirm("Delete all chat history? This can't be undone.")) return;
+    await pendingSave;
     await fetch(`${BACKEND_URL}/chats`, { method: "DELETE", headers: { "Authorization": `Bearer ${userToken}` } });
     history = []; chatEl.innerHTML = ""; currentChatId = Date.now().toString(); currentChatTitle = null; currentChatTitleLocked = false; titleAtCount = 0; addGreeting();
     renderSidebar([]);
   });
 
   // Sidebar
-  historyBtn.addEventListener("click", async () => { await saveCurrentChat(); await loadChats(); sidebar.classList.add("open"); overlay.classList.add("show"); });
+  let pendingSave = Promise.resolve(), chatsRequest = 0; // deletes wait for a save in flight, so it can't bring a chat back
+  historyBtn.addEventListener("click", () => {
+    sidebar.classList.add("open"); overlay.classList.add("show"); // at once: nothing to wait for
+    loadChats();
+    pendingSave = Promise.all([pendingSave, saveCurrentChat().then(loadChats)]).catch(() => {});
+  });
   closeSidebarBtn.addEventListener("click", closeSidebarFn);
   overlay.addEventListener("click", closeSidebarFn);
   function closeSidebarFn() { sidebar.classList.remove("open"); overlay.classList.remove("show"); }
@@ -62,9 +68,9 @@
     if (!firstUserMsg) return;
     // Snapshot first: "New chat" resets these right after calling us, and the title
     // request below is async.
-    const chatId = currentChatId, chatHistory = history;
+    const chatId = currentChatId, chatHistory = history, titleAtStart = currentChatTitle;
     await maybeUpdateTitle();
-    const title = (chatId === currentChatId && currentChatTitle) || agent1102Render.historyTitle(firstUserMsg);
+    const title = (chatId === currentChatId ? currentChatTitle : titleAtStart) || agent1102Render.historyTitle(firstUserMsg);
     await fetch(`${BACKEND_URL}/chats`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userToken}` },
@@ -73,10 +79,12 @@
   }
 
   async function loadChats() {
+    const mine = ++chatsRequest;
     try {
       const res = await fetch(`${BACKEND_URL}/chats`, { headers: { "Authorization": `Bearer ${userToken}` } });
       const data = await res.json();
-      renderSidebar(data.chats || []);
+      // an older answer is dropped, and a name being typed is never replaced under the person's fingers
+      if (mine === chatsRequest && !sidebarList.querySelector(".renaming")) renderSidebar(data.chats || []);
     } catch { console.error("Failed to load chats"); }
   }
 
@@ -166,6 +174,7 @@
         e.stopPropagation();
         const c = chats.find(x => x.id === el.dataset.id);
         if (!confirm(`Delete "${c ? c.title : "this chat"}"? This can't be undone.`)) return;
+        await pendingSave;
         await fetch(`${BACKEND_URL}/chats/${el.dataset.id}`, { method: "DELETE", headers: { "Authorization": `Bearer ${userToken}` } });
         if (el.dataset.id === currentChatId) {
           history = []; chatEl.innerHTML = ""; currentChatId = Date.now().toString(); currentChatTitle = null; currentChatTitleLocked = false; titleAtCount = 0; addGreeting();
