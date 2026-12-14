@@ -314,7 +314,7 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 /* The glow is an inline zero-width element inside an invisible overlay copy of the field (see js/glow.js) */
 .caret-glow-on { caret-color:transparent !important; }
 /* On phones and tablets the native caret also carries the teardrop handle, so keep it (in the app blue) instead of hiding it; the glow is drawn around it */
-@media (pointer:coarse) { .caret-glow-on { caret-color:#4faafe !important; } }
+@media (pointer:coarse) { .caret-glow-on { caret-color:var(--blue) !important; } }
 .caret-overlay {
   position:absolute; pointer-events:none; overflow:hidden; color:transparent;
   z-index:2; margin:0; word-wrap:break-word; overflow-wrap:break-word; background:none; border-style:solid;
@@ -350,9 +350,9 @@ header:hover, #input-area:hover, #sidebar:hover { border-color:var(--border-hove
 
 /* Toast notifications: the page's own background colour (#0a0a0c in the dark theme, the light theme's colour in light), the text in the
    blue #4faafe, and any check mark in green. (Where a toast sits and fades is set in js/utils.js.) */
-.toast { background:var(--bg); color:#4faafe; border:1px solid color-mix(in srgb, #4faafe 35%, transparent); padding:0.6rem 1.2rem; border-radius:12px; font-size:0.9rem; font-weight:500; box-shadow:0 8px 28px rgba(0,0,0,0.35); max-width:min(92vw, 520px); text-align:center; overflow-wrap:anywhere; }
+.toast { background:var(--bg); color:var(--blue); border:1px solid color-mix(in srgb, var(--blue) 35%, transparent); padding:0.6rem 1.2rem; border-radius:12px; font-size:0.9rem; font-weight:500; box-shadow:0 8px 28px rgba(0,0,0,0.35); max-width:min(92vw, 520px); text-align:center; overflow-wrap:anywhere; }
 .light .toast { box-shadow:0 8px 28px rgba(10,10,12,0.16); }
-.toast .toast-success { color:#4faafe; }
+.toast .toast-success { color:var(--blue); }
 .toast i.fa-circle-check, .toast .toast-success i { color:#2ecc71; }
 @keyframes fadeout { from { opacity:1; } to { opacity:0; } }
 
@@ -1221,8 +1221,6 @@ header .header-title {
 /* ============================================================
    The image button's window (js/chatbackground.js)
    ============================================================ */
-.bg-box { max-width:360px; }
-.bg-box h2 { font-size:1.15rem; }
 .bg-preview { width:100%; aspect-ratio:16 / 9; border-radius:12px; border:1px solid var(--card-border); background:var(--card-inset) center / cover no-repeat; }
 .bg-preview[hidden] { display:none; }
 .bg-actions { display:flex; flex-direction:column; gap:0.5rem; }
@@ -1256,3 +1254,15 @@ body.study-fullscreen-open { overflow:hidden; }
 /* shown instead of the Discord / GitHub buttons when the site is inside someone else's page */
 .auth-embed-note { font-size:0.8rem; color:var(--text-muted); text-align:center; }
 .auth-embed-note a { color:var(--accent); }
+
+/* Flashcards in full screen: a bigger card and bigger writing */
+.study-block.study-fullscreen .flashcard, .study-block:fullscreen .flashcard { height:min(65vh, 520px); }
+.study-block.study-fullscreen .flashcard-text, .study-block:fullscreen .flashcard-text { font-size:1.6rem; }
+
+/* Settings -> Personalization */
+.settings-box .accent-input { width:64px; height:44px; flex:0 0 auto; padding:4px; border-radius:10px; border:1px solid var(--border); background:var(--surface2); cursor:var(--cur-pointer); }
+@media (max-width:520px) { .settings-tabs .settings-tab { flex-direction:column; gap:0.2rem; font-size:0.75rem; padding:0.6rem 0.3rem; } }
+.game-icon.zombified { width:26px; height:26px; object-fit:contain; }
+
+/* Text highlight in a custom accent colour (js/accent.js marks <html>). The default keeps the literal colour above. */
+html[data-accent] ::selection, html[data-accent]::selection { background:var(--blue) !important; color:var(--on-accent) !important; -webkit-text-fill-color:var(--on-accent) !important; }
