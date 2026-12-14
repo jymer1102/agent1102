@@ -346,6 +346,7 @@
     if (tokenSecondsLeft(userToken) < 300) await refreshToken(); // only renew when it's about to expire
     if (!userToken) return; // the refresh was rejected and showAuth() already ran
     loadProfile(); // fetches the saved profile picture; not awaited so the chat isn't held up
+    if (window.agent1102Accent) window.agent1102Accent.load(BACKEND_URL, userToken);
     if (typeof loadEasterEggs === "function") loadEasterEggs(); // unlocked easter eggs follow the account; also not awaited
     if (window.agent1102ChatBackground) agent1102ChatBackground.load(); // so does the chat background; also not awaited
     if (window.agent1102Admin) agent1102Admin.refresh();               // shows the admin button if (and only if) this account is an admin
