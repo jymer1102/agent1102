@@ -2,6 +2,7 @@
 //  Settings: the window opened from the button at the bottom of the sidebar.
 //    Profile      picture (with a small x to remove it), name (click it to edit first and last name), preferred name (what the AI calls you), emails
 //                 (add more, verify them with a code, choose the primary one), password (press Change password and the boxes appear)
+//    Personalization  accent colour and chat background image
 //    AI           how the AI should talk to you, what it should know about you, saved memories,
 //                 and your own Groq API key (the "Suggested" option)
 //    Danger Zone  log out, delete account
@@ -12,7 +13,7 @@
 
   const $ = id => document.getElementById(id);
   const tabs = [...document.querySelectorAll(".settings-tab:not(.admin-tab)")];
-  const pages = { profile: $("page-profile"), ai: $("page-ai"), danger: $("page-danger") };
+  const pages = { profile: $("page-profile"), personalization: $("page-personalization"), ai: $("page-ai"), danger: $("page-danger") };
   const SERVER_DOWN = "I can't reach the server right now. Check your connection and try again.";
   const GENERIC = "Something went wrong. Please try again.";
 
