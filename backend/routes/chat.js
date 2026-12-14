@@ -204,8 +204,11 @@ app.post("/chat", L.chat, L.chatSignedOut, async (req, res) => {
       if (!searchLimiter.allow(user.id)) return quick(`You've used your ${SEARCH_PER_HOUR} web searches for this hour. Try again a bit later. Questions without /search still work.`);
       status("Searching the web...");
     }
-    const [memories, results, personal] = await Promise.all([
+    // (the last two messages, so a follow-up like "and what else?" still has the list)
+    const asking = messages.filter(x => x.role === "user").slice(-2).some(x => P.asksAboutSelf(lastTextOf([x])));
+    const [memories, allMemories, results, personal] = await Promise.all([
       user && style.memory ? memory.relevant(user.id, lastUserText) : [],
+      user && style.memory && asking ? memory.list(user.id).catch(() => null) : null,
       search ? web.searchWeb(cues.stripAttachments(search.query)) : [],
       user ? userSettings.load(user.id) : null, // Settings -> AI: their written preferences, and whether they use their own Groq key
     ]);
@@ -218,7 +221,7 @@ app.post("/chat", L.chat, L.chatSignedOut, async (req, res) => {
     if (results.length) parts.push(P.searchBlock(results));
     else if (search) parts.push(P.SEARCH_EMPTY_NOTE);
     else if (domains.length || cues.needsFreshInfo(lastUserText, domains)) parts.push(P.freshnessRule(web.enabled()));
-    parts.push(prefsLib.styleBlock(style), P.preferredNameBlock(user && user.user_metadata && user.user_metadata.preferred_name), P.memoryBlock(memories), P.personalBlock(personal), P.usageLimitsRule(!!(personal && personal.hasKey), !!user));
+    parts.push(prefsLib.styleBlock(style), P.preferredNameBlock(user && user.user_metadata && user.user_metadata.preferred_name), P.memoryBlock(memories), P.accountBlock(user, { rows: prefsRows(style), memoryOn: style.memory, memories: allMemories }), P.personalBlock(personal), P.usageLimitsRule(!!(personal && personal.hasKey), !!user));
     if (emo.notes.length) parts.push("EMOTION HINTS (automatic guesses, may be wrong):\n" + emo.notes.map(n => "- " + n).join("\n"));
     if (user && mc.remember) parts.push(style.memory
       ? "The user asked you to remember something. Confirm in one short sentence that you will remember it (it is being saved now)."
