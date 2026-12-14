@@ -55,6 +55,7 @@ for (const game of ["trex", "pacman"]) {
 }
 // html/js/css are re-checked on every load so a redeploy is picked up right away (no stale scripts)
 app.use(express.static(path.join(__dirname, "public"), {
+  extensions: ["html"], // /terms, /privacy and /cookies work without ".html"
   setHeaders: (res, filePath) => { if (/\.(html|js|css)$/i.test(filePath)) res.setHeader("Cache-Control", "no-cache"); },
 }));
 
