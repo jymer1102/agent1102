@@ -251,7 +251,9 @@
     const kind = el("span", "study-kind");
     kind.append(icon("fa-clone"), document.createTextNode(" " + deck.title));
     const progress = el("span", "study-progress");
-    head.append(kind, progress);
+    const tools = el("span", "study-head-tools");
+    tools.append(progress, fullscreenButton(block));
+    head.append(kind, tools);
     const bar = el("div", "study-bar"); const fill = el("div", "study-bar-fill"); bar.appendChild(fill);
     const body = el("div", "study-body");
     block.append(head, bar, body);
