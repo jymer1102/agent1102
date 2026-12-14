@@ -31,6 +31,7 @@
       localStorage.removeItem("agent1102_refresh_token");
       localStorage.removeItem(SEEN);
     });
+    if (window.agent1102Accent) window.agent1102Accent.reset(); // the colour belongs to the account
   }
 
   // On load: was an unticked login left behind by a browser that has since been closed?
