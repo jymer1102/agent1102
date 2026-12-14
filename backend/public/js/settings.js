@@ -114,7 +114,27 @@
   }
   window.closeSettings = closeSettings;
 
-  settingsBtn.addEventListener("click", () => openSettings("profile"));
+  // ---------- Personalization: accent colour (the chat background is in chatbackground.js) ----------
+  const accent = window.agent1102Accent, accentInput = $("accent-color"), accentMsg = $("accent-msg");
+  let accentBefore = null, accentSaves = 0; // the colour before a preview began; only the newest save reports back
+  async function saveAccent(color) {
+    const old = accentBefore || accent.get(), mine = ++accentSaves;
+    accentBefore = null;
+    accent.apply(color); accentInput.value = color;
+    say(accentMsg, "");
+    try {
+      await api("POST", "/settings/accent", { color: color === accent.DEFAULT ? null : color });
+      if (mine === accentSaves) say(accentMsg, "Saved to your account.", "ok");
+    } catch (e) {
+      if (mine !== accentSaves) return;
+      accent.apply(old); accentInput.value = old; say(accentMsg, e.message, "err");
+    }
+  }
+  accentInput.addEventListener("input", () => { if (!accentBefore) accentBefore = accent.get(); accent.apply(accentInput.value); });
+  accentInput.addEventListener("change", () => saveAccent(accentInput.value));
+  $("accent-reset").addEventListener("click", () => saveAccent(accent.DEFAULT));
+
+  settingsBtn.addEventListener("click", () => { accentInput.value = accent.get(); say(accentMsg, ""); openSettings("profile"); });
   $("settings-close").addEventListener("click", closeSettings);
   settingsModal.addEventListener("click", e => { if (e.target === settingsModal) closeSettings(); });
 
