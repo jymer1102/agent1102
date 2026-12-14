@@ -1,5 +1,5 @@
-// Easter eggs: the two games (T-Rex and Pac-Man). Typing their secret word the first time unlocks a header button for good.
-  // (The chat background has its own, always-visible button now: see chatbackground.js.)
+// Easter eggs: the two games (T-Rex and Pac-Man) and the Zombified site. Typing their secret word the first time unlocks a header button for good.
+  // (The chat background lives in Settings -> Personalization: see chatbackground.js.)
   // older versions kept the old background egg's switches in this browser: they are not used any more
   localStorage.removeItem("agent1102_easter"); localStorage.removeItem("agent1102_easter_unlocked");
 
@@ -19,23 +19,32 @@
   function togglePacman() { window.open("/pacman", "_blank"); }
   pacmanBtn.addEventListener("click", togglePacman);
 
+  // Easter egg: zombified.jymer1102.com (added last, so it sits left of the two games)
+  let zombifiedUnlocked = localStorage.getItem("agent1102_zombified") === "true";
+  const zombifiedBtn = document.createElement("button");
+  zombifiedBtn.className = "icon-btn"; zombifiedBtn.title = "Visit Zombified"; zombifiedBtn.innerHTML = '<img class="game-icon zombified" src="images/zombified_logo.png" alt="Zombified">'; zombifiedBtn.style.display = zombifiedUnlocked ? "flex" : "none";
+  headerBtns.prepend(zombifiedBtn);
+  zombifiedBtn.addEventListener("click", () => window.open("https://zombified.jymer1102.com/", "_blank", "noopener"));
+
   // --- Saving progress ---
   // localStorage is just a cache so buttons appear instantly on load. The real copy lives on the account
   // (GET/POST /easter-eggs in server.js), so unlocks follow you to any device or browser.
-  const EGG_STORAGE_KEYS = ["agent1102_dino", "agent1102_pacman"];
+  const EGG_STORAGE_KEYS = ["agent1102_dino", "agent1102_pacman", "agent1102_zombified"];
 
   function eggsSnapshot() {
-    return { dino: dinoUnlocked, pacman: pacmanUnlocked };
+    return { dino: dinoUnlocked, pacman: pacmanUnlocked, zombified: zombifiedUnlocked };
   }
 
   function saveEggsLocal() {
     localStorage.setItem("agent1102_dino", dinoUnlocked);
     localStorage.setItem("agent1102_pacman", pacmanUnlocked);
+    localStorage.setItem("agent1102_zombified", zombifiedUnlocked);
   }
 
   function applyEggUI() {
     dinoBtn.style.display = dinoUnlocked ? "flex" : "none";
     pacmanBtn.style.display = pacmanUnlocked ? "flex" : "none";
+    zombifiedBtn.style.display = zombifiedUnlocked ? "flex" : "none";
   }
 
   // Send the current state to the account. The server only ever adds unlocks, never removes them.
@@ -58,9 +67,10 @@
       if (!res.ok) return; // keep whatever is cached
       const saved = (await res.json()).eggs || {};
       // anything found on this browser before progress was saved to accounts gets uploaded once
-      const needsUpload = (dinoUnlocked && !saved.dino) || (pacmanUnlocked && !saved.pacman);
+      const needsUpload = (dinoUnlocked && !saved.dino) || (pacmanUnlocked && !saved.pacman) || (zombifiedUnlocked && !saved.zombified);
       dinoUnlocked   = dinoUnlocked   || !!saved.dino;
       pacmanUnlocked = pacmanUnlocked || !!saved.pacman;
+      zombifiedUnlocked = zombifiedUnlocked || !!saved.zombified;
       saveEggsLocal();
       applyEggUI();
       if (needsUpload) pushEggs();
@@ -70,7 +80,7 @@
   // On sign-out: progress belongs to the account, so clear it from this browser (it comes back at the next sign-in)
   function resetEasterEggs() {
     EGG_STORAGE_KEYS.forEach(k => localStorage.removeItem(k));
-    dinoUnlocked = false; pacmanUnlocked = false;
+    dinoUnlocked = false; pacmanUnlocked = false; zombifiedUnlocked = false;
     applyEggUI();
   }
 
@@ -97,6 +107,15 @@
     pacmanBtn.style.display = "flex"; 
     pushEggs(); 
     showToast("Pac-Man game unlocked! Click the Pac-Man button anytime to play!"); 
+  }
+
+  if (val === "zombified" && !zombifiedUnlocked) {
+    input.value = "";
+    zombifiedUnlocked = true;
+    localStorage.setItem("agent1102_zombified","true");
+    zombifiedBtn.style.display = "flex";
+    pushEggs();
+    showToast("Zombified unlocked! Click the Zombified button anytime to visit!");
   }
 
   if (val === "allahu akbar") { 
