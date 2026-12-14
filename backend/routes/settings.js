@@ -38,6 +38,21 @@ module.exports = function (ctx) {
     ai: { provider: s.provider, hasKey: s.hasKey, unreadable: !!s.keyUnreadable, last4: s.last4, model: s.model, baseUrl: s.baseUrl },
   });
 
+  // The accent colour, kept on the account (user_metadata.accent_color), so no SQL is needed. null = the default blue.
+  const HEX = /^#[0-9a-f]{6}$/i;
+  app.get("/settings/accent", needUser, (req, res) => {
+    const c = req.user.user_metadata && req.user.user_metadata.accent_color;
+    res.json({ color: HEX.test(c || "") ? c : null });
+  });
+  app.post("/settings/accent", needUser, L.settings, async (req, res) => {
+    const color = req.body && req.body.color;
+    if (color !== null && !(typeof color === "string" && HEX.test(color))) return res.status(400).json({ error: "Pick a color like #4faafe." });
+    try {
+      await ctx.userMeta.patch(req.user.id, { accent_color: color && color.toLowerCase() });
+    } catch (e) { return fail(res, 500, MSG.generic, e); }
+    res.json({ color: color && color.toLowerCase() });
+  });
+
   app.get("/settings", needUser, async (req, res) => {
     send(res, await userSettings.load(req.user.id));
   });
