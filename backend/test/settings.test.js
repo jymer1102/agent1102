@@ -78,11 +78,11 @@ const openSettings = async (app, page) => {
   }));
 
   console.log("\nthe window and its pages");
-  await t("opens on Profile; the three pages are Profile, AI and Danger Zone, and Danger Zone is the red one", () => withApp({}, async app => {
+  await t("opens on Profile; the pages are Profile, Personalization, AI and Danger Zone, and Danger Zone is the red one", () => withApp({}, async app => {
     assert(!app.$("#settings-modal").classList.contains("open"));
     await openSettings(app);
     assert(app.$("#settings-modal").classList.contains("open"));
-    assert.deepStrictEqual([...app.w.document.querySelectorAll("#settings-modal .settings-tab")].map(b => txt(b)), ["Profile", "AI", "Danger Zone"]);
+    assert.deepStrictEqual([...app.w.document.querySelectorAll("#settings-modal .settings-tab")].map(b => txt(b)), ["Profile", "Personalization", "AI", "Danger Zone"]);
     assert.strictEqual(app.$("#tab-profile").getAttribute("aria-selected"), "true");
     assert(!app.$("#page-profile").hidden && app.$("#page-ai").hidden && app.$("#page-danger").hidden);
     assert(app.$("#tab-danger").classList.contains("danger") && app.$("#page-danger .settings-h").classList.contains("danger"));
