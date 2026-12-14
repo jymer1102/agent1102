@@ -40,15 +40,16 @@
         }
     </style>
 
+<script src="/js/accent.js?v=20261213a"></script>
 <script src="/js/gamescore.js?v=20261205a"></script>
 <script src="pacman.js"></script>
 
     <style>
       /* same branded cursor as the main app (these pages open in their own tab) */
       @media (any-pointer: fine) {
-        html, body, body * { cursor:url('/images/cursor/arrow.cur'), default; }
-        a, a *, button, button * { cursor:url('/images/cursor/pointer.cur'), pointer; }
-        button:disabled, button:disabled * { cursor:url('/images/cursor/unavailable.cur'), not-allowed; }
+        html, body, body * { cursor:var(--cur-arrow, url('/images/cursor/arrow.cur'), default); }
+        a, a *, button, button * { cursor:var(--cur-pointer, url('/images/cursor/pointer.cur'), pointer); }
+        button:disabled, button:disabled * { cursor:var(--cur-unavailable, url('/images/cursor/unavailable.cur'), not-allowed); }
       }
     </style>
 </head>
