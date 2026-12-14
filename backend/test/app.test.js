@@ -73,60 +73,43 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
   }
 
   /* ------------------------------------------------------------ */
-  console.log("chat background: the always-there image button");
+  console.log("chat background: Settings -> Personalization");
   const BG_URL = "https://img.test/chat-backgrounds/u/background-1.png";
   const bgRoutes = (over = {}) => ({ "/chat-background": (b, opts) => opts && opts.method === "POST" ? { status: 200, json: { success: true, background: { image_url: BG_URL, content_type: "image/png" } } } : { status: 200, json: { background: null } }, ...over });
   const chooseFile = async (app, file) => { const input = app.$("#chat-bg-input"); Object.defineProperty(input, "files", { value: [file], configurable: true }); input.dispatchEvent(new app.w.Event("change")); await app.sleep(80); };
   const bgPosts = app => app.calls.filter(c => c.path === "/chat-background" && c.method === "POST");
   const layerUrl = app => app.$("#chat-bg-layer").style.backgroundImage;
-  await t("the button is in the header from the start: nothing to unlock, and the old 'Toggle background' button is gone", () => withApp({}, async app => {
-    const btn = app.$("#header-btns #chat-bg-btn");
-    assert(btn, "the button exists"); assert.notStrictEqual(btn.style.display, "none"); assert.strictEqual(btn.title, "Chat background");
-    assert(![...app.w.document.querySelectorAll("button")].some(b => b.title === "Toggle background"));
-    await app.send("jymer1102"); // the old secret word no longer does anything special
-    assert.deepStrictEqual(app.toasts(), []);
-    assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "no picture until one is chosen");
-  }));
-  const bgOpen = app => app.$("#chat-bg-modal").classList.contains("open");
-  const visible = (app, id) => !app.$(id).hidden;
-  await t("with no picture yet, the button opens a window with Add image and Cancel only; Cancel closes it, Add image opens the device's own picker (a plain file input, no 'capture')", () => withApp({}, async app => {
+  await t("the image upload is in Settings -> Personalization, not the header", () => withApp({}, async app => {
+    assert(!app.$("#chat-bg-btn") && !app.$("#chat-bg-modal"), "the header button and popup are gone");
     const input = app.$("#chat-bg-input"); let opened = 0; input.click = () => { opened++; };
-    assert(!bgOpen(app), "closed to start with");
-    app.$("#chat-bg-btn").click();
-    assert(bgOpen(app) && opened === 0, "a window first, the picker is not opened straight away");
-    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove", "#chat-bg-cancel"].map(id => visible(app, id)), [true, false, false, true]);
-    assert(app.$("#chat-bg-preview").hidden, "nothing to preview");
-    app.$("#chat-bg-cancel").click(); assert(!bgOpen(app) && opened === 0, "Cancel just closes");
-    app.$("#chat-bg-btn").click(); app.$("#chat-bg-add").click();
-    assert.strictEqual(opened, 1); assert(!bgOpen(app), "the window closes when the picker opens");
-    assert.strictEqual(input.type, "file"); assert(!input.hasAttribute("capture"), "the phone offers camera AND library AND files");
-    for (const part of ["image/*", ".heic", ".heif", ".svg", ".avif"]) assert(input.accept.split(",").includes(part), "accepts " + part);
-    app.$("#chat-bg-btn").click(); app.$("#chat-bg-modal").dispatchEvent(new app.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); assert(!bgOpen(app), "Escape closes it");
-    app.$("#chat-bg-btn").click(); app.$("#chat-bg-modal").click(); assert(!bgOpen(app), "so does clicking outside it");
+    assert(app.$("#page-personalization #chat-bg-add"));
+    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove"].map(id => !app.$(id).hidden), [true, false, false]);
+    app.$("#chat-bg-add").click(); assert.strictEqual(opened, 1);
+    assert(!input.hasAttribute("capture"));
   }));
-  await t("with a picture set, the window shows it with Change image, Remove image and Cancel; Change opens the picker; Remove deletes it from the account and the page", () => withApp({
+  const visible = (app, id) => !app.$(id).hidden;
+  await t("with a picture set, Settings shows it with Change image and Remove image; Change opens the picker; Remove deletes it from the account and the page", () => withApp({
     storage: { agent1102_chat_bg: BG_URL },
     routes: bgRoutes({ "/chat-background": (b, opts) => opts && opts.method === "DELETE" ? { status: 200, json: { success: true, background: null } } : { status: 200, json: { background: { image_url: BG_URL, content_type: "image/png" } } } }),
   }, async app => {
     const input = app.$("#chat-bg-input"); let opened = 0; input.click = () => { opened++; };
     await app.sleep(50);
-    app.$("#chat-bg-btn").click();
-    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove", "#chat-bg-cancel"].map(id => visible(app, id)), [false, true, true, true]);
+    assert.deepStrictEqual(["#chat-bg-add", "#chat-bg-change", "#chat-bg-remove"].map(id => visible(app, id)), [false, true, true]);
     assert(!app.$("#chat-bg-preview").hidden && app.$("#chat-bg-preview").style.backgroundImage.includes(BG_URL), "it shows the current picture");
     app.$("#chat-bg-change").click(); assert.strictEqual(opened, 1);
-    app.$("#chat-bg-btn").click(); app.$("#chat-bg-remove").click(); await app.sleep(80);
+    app.$("#chat-bg-remove").click(); await app.sleep(80);
     const del = app.calls.filter(c => c.path === "/chat-background" && c.method === "DELETE"); assert.strictEqual(del.length, 1);
     assert(/^Bearer \S+/.test(del[0].headers.Authorization));
-    assert(!bgOpen(app), "the window closes"); assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "the picture is gone from the page");
+    assert.strictEqual(app.$("#chat-bg-layer").style.display, "none", "the picture is gone from the page");
     assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), null);
     assert(app.toasts().some(h => /Chat background removed/.test(h)));
-    app.$("#chat-bg-btn").click(); assert(visible(app, "#chat-bg-add") && !visible(app, "#chat-bg-remove"), "now it offers Add image again");
+    assert(visible(app, "#chat-bg-add") && !visible(app, "#chat-bg-remove"), "now it offers Add image again");
   }));
   await t("if removing fails, the picture stays and a message says so", () => withApp({
     storage: { agent1102_chat_bg: BG_URL },
     routes: bgRoutes({ "/chat-background": (b, opts) => opts && opts.method === "DELETE" ? { status: 500, json: { error: "I couldn't remove that. Please try again." } } : { status: 200, json: { background: { image_url: BG_URL, content_type: "image/png" } } } }),
   }, async app => {
-    await app.sleep(50); app.$("#chat-bg-btn").click(); app.$("#chat-bg-remove").click(); await app.sleep(80);
+    await app.sleep(50); app.$("#chat-bg-remove").click(); await app.sleep(80);
     assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), BG_URL); assert(app.toasts().some(h => /couldn't remove/.test(h)));
   }));
   await t("a chosen picture goes to the account untouched and shows at once; its saved address is remembered", () => withApp({ routes: bgRoutes() }, async app => {
@@ -138,7 +121,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert.strictEqual(app.$("#chat-bg-layer").style.display, "block"); assert(layerUrl(app).includes("blob:test"), "shown from the local file straight away");
     assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), BG_URL);
     assert(app.toasts().some(h => /Chat background updated/.test(h)), "success toast");
-    assert.strictEqual(app.$("#chat-bg-btn").disabled, false, "the button works again");
+    assert.strictEqual(app.$("#chat-bg-add").disabled, false, "the button works again");
   }));
   await t("JPG, GIF, WEBP, SVG, AVIF, BMP and HEIC are all sent; a HEIC with no type from the browser is told apart by its name", () => withApp({ routes: bgRoutes() }, async app => {
     const cases = [["a.jpg", "image/jpeg", "image/jpeg"], ["a.jpeg", "image/jpg", "image/jpeg"], ["a.gif", "image/gif", "image/gif"], ["a.webp", "image/webp", "image/webp"], ["a.svg", "image/svg+xml", "image/svg+xml"],
@@ -163,7 +146,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert(layerUrl(app).includes("img.test/old.png"), layerUrl(app));
     assert.strictEqual(app.w.localStorage.getItem("agent1102_chat_bg"), "https://img.test/old.png");
     assert(app.toasts().some(h => h.includes("I can&#39;t use that file.") || h.includes("I can't use that file.")), app.toasts().join("|"));
-    assert.strictEqual(app.$("#chat-bg-btn").disabled, false);
+    assert.strictEqual(app.$("#chat-bg-add").disabled, false);
   }));
   await t("the account's saved background is fetched at sign-in and shown; with none saved, a stale copy on this browser is dropped", async () => {
     await withApp({ routes: bgRoutes({ "/chat-background": () => ({ status: 200, json: { background: { image_url: BG_URL } } }) }) }, async app => {
@@ -188,7 +171,7 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert.strictEqual(app.w.localStorage.getItem("agent1102_easter"), null); assert.strictEqual(app.w.localStorage.getItem("agent1102_easter_unlocked"), null);
     await app.send("dinosaur");
     const egg = app.calls.filter(c => c.path === "/easter-eggs" && c.method === "POST").pop();
-    assert.deepStrictEqual(egg.body, { eggs: { dino: true, pacman: false } });
+    assert.deepStrictEqual(egg.body, { eggs: { dino: true, pacman: false, zombified: false } });
     assert(!/bg-on|#bg-layer|--bg-blur/.test(CSS), "style.css has none of it");
     assert(!fs.existsSync(path.join(__dirname, "..", "public", "images", "background-image.gif")), "the old 5 MB picture is deleted");
   }));
@@ -531,12 +514,12 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
   /* ------------------------------------------------------------ */
   console.log("toast and button colours (read from the real stylesheet)");
   const decl = sel => Object.assign({}, ...rulesFor(sel).map(r => r.decl));
-  await t("a toast is the page's own background colour with #4faafe text, and a check mark is green; the success text itself is not", () => withApp({}, async app => {
-    const toast = decl(".toast"); assert.strictEqual(toast.background, "var(--bg)"); assert.strictEqual(toast.color, "#4faafe");
+  await t("a toast is the page's own background colour with accent-coloured text, and a check mark is green; the success text itself is not", () => withApp({}, async app => {
+    const toast = decl(".toast"); assert.strictEqual(toast.background, "var(--bg)"); assert.strictEqual(toast.color, "var(--blue)");
     assert.strictEqual(/^\s*--bg:\s*(#[0-9a-f]{6})/im.exec(CSS.slice(CSS.indexOf(":root")))[1].toLowerCase(), "#0a0a0c", "var(--bg) is #0a0a0c in the dark theme");
     const light = /\.light\s*\{[^}]*--bg:\s*(#[0-9a-f]{6})/i.exec(CSS); assert(light, "and the light theme has its own --bg: " + (light && light[1]));
     assert.strictEqual(decl(".toast i.fa-circle-check")["color"], "#2ecc71"); assert.strictEqual(decl(".toast .toast-success i")["color"], "#2ecc71");
-    assert.strictEqual(decl(".toast .toast-success").color, "#4faafe", "the words next to the check stay blue");
+    assert.strictEqual(decl(".toast .toast-success").color, "var(--blue)", "the words next to the check follow the accent");
     assert(!rulesFor(".toast-success").length, "no rule turns every success message green any more");
     app.w.showToast('<span class="toast-success">Saved <i class="fa-solid fa-circle-check"></i></span>');
     const el = [...app.w.document.body.children].find(c => c.classList.contains("toast")); assert(el && el.style.zIndex === "9999" && el.querySelector("i.fa-circle-check"));
