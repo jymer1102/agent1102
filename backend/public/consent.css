@@ -1,4 +1,4 @@
-#cookie-banner{position:fixed;z-index:2147483647;left:1rem;right:1rem;bottom:calc(1rem + env(safe-area-inset-bottom,0px));max-width:30rem;margin-inline:auto;padding:1rem;border-radius:12px;background:var(--surface,#17171d);color:var(--text,#f7f7f7);border:1px solid var(--blue,#4faafe);font:.9rem/1.5 system-ui,sans-serif;text-align:left}
+#cookie-banner{position:fixed;z-index:2147483647;left:1rem;right:1rem;bottom:calc(1rem + env(safe-area-inset-bottom,0px));max-width:30rem;margin-inline:auto;padding:1rem;border-radius:12px;background:var(--surface,#17171d);color:var(--text,#f7f7f7);box-shadow:0 16px 40px rgba(0,0,0,.35);touch-action:none;font:.9rem/1.5 system-ui,sans-serif;text-align:left}
 #cookie-banner p{margin:0 0 .75rem}#cookie-banner a{color:var(--blue,#4faafe)}
 #cookie-banner button{margin:0 .5rem 0 0;padding:.5rem 1rem;border-radius:8px;border:1px solid var(--blue,#4faafe);background:transparent;color:var(--text,#f7f7f7);font:inherit;cursor:pointer}
 .legal-links{display:flex;gap:1rem;justify-content:center;font-size:.75rem;padding:.4rem}.legal-links a{color:var(--text-muted)}
@@ -6,3 +6,9 @@
 #sidebar-footer{flex-wrap:wrap}
 #sidebar-footer #settings-btn{flex-basis:0}
 #sidebar-footer .legal-links{flex-basis:100%;padding:0}
+/* cards: no border until hovered or clicked, with a glow that follows the cursor (js/consent.js) */
+#cookie-banner,.legal-card{isolation:isolate;border:1px solid transparent;outline:none;transition:border-color .35s,box-shadow .35s}
+.legal-card{position:relative}
+#cookie-banner::before,.legal-card::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:radial-gradient(500px circle at var(--mx,50%) var(--my,50%),var(--accent-glow,rgba(79,170,254,.35)),transparent 60%);opacity:0;transition:opacity .35s}
+#cookie-banner:is(:hover,:focus-within,:active)::before,.legal-card:is(:hover,:focus-within,:active)::before{opacity:1}
+#cookie-banner:is(:hover,:focus-within,:active),.legal-card:is(:hover,:focus-within,:active){border-color:var(--border-hover,#4faafe);box-shadow:0 0 25px var(--accent-glow,rgba(79,170,254,.35))}
