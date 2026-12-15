@@ -56,9 +56,39 @@
     }
   }
 
+  // The blue in the site's icon follows the colour too. (An icon already added to a home screen can't change.)
+  let logo = null;
+  async function tintIcon(color) {
+    try {
+      const links = [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')]
+        .filter(l => (l.dataset.original || l.getAttribute("href") || "").includes("images/favicon/"));
+      if (!links.length) return;
+      links.forEach(l => { l.dataset.original = l.dataset.original || l.getAttribute("href"); });
+      if (color === DEFAULT) { links.forEach(l => { l.href = l.dataset.original; }); return; }
+      logo = logo || fetch("/images/favicon/icon-192.png").then(res => res.blob()).then(blob => createImageBitmap(blob));
+      const image = await logo;
+      if (current !== color) return; // another colour was picked meanwhile
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width; canvas.height = image.height;
+      const g = canvas.getContext("2d");
+      g.drawImage(image, 0, 0);
+      const pixels = g.getImageData(0, 0, canvas.width, canvas.height), d = pixels.data;
+      const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 2] - d[i] < 12) continue; // not blue: the black background stays
+        const strength = Math.min(1, d[i + 2] / 250); // keeps the soft edges
+        for (let c = 0; c < 3; c++) d[i + c] = rgb[c] * strength;
+      }
+      g.putImageData(pixels, 0, 0);
+      const url = canvas.toDataURL("image/png");
+      links.forEach(l => { l.href = url; });
+    } catch (_) { logo = null; /* keep the original icon */ }
+  }
+
   function apply(input) {
     const color = valid(input) ? input.toLowerCase() : DEFAULT;
     current = color;
+    tintIcon(color);
     if (color === DEFAULT) {
       root.style.removeProperty("--blue"); root.style.removeProperty("--on-accent");
       root.removeAttribute("data-accent"); setCursors(null); write(null);
