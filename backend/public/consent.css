@@ -9,6 +9,6 @@
 /* cards: no border until hovered or clicked, with a glow that follows the cursor (js/consent.js) */
 #cookie-banner,.legal-card{isolation:isolate;border:1px solid transparent;outline:none;transition:border-color .35s,box-shadow .35s}
 .legal-card{position:relative}
-#cookie-banner::before,.legal-card::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:radial-gradient(500px circle at var(--mx,50%) var(--my,50%),var(--accent-glow,rgba(79,170,254,.35)),transparent 60%);opacity:0;transition:opacity .35s}
+#cookie-banner::before,.legal-card::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:radial-gradient(500px circle at var(--mx,50%) var(--my,50%),var(--accent-glow,color-mix(in srgb,var(--blue,#4faafe) 35%,transparent)),transparent 60%);opacity:0;transition:opacity .35s}
 #cookie-banner:is(:hover,:focus-within,:active)::before,.legal-card:is(:hover,:focus-within,:active)::before{opacity:1}
-#cookie-banner:is(:hover,:focus-within,:active),.legal-card:is(:hover,:focus-within,:active){border-color:var(--border-hover,#4faafe);box-shadow:0 0 25px var(--accent-glow,rgba(79,170,254,.35))}
+#cookie-banner:is(:hover,:focus-within,:active),.legal-card:is(:hover,:focus-within,:active){border-color:var(--border-hover,color-mix(in srgb,var(--blue,#4faafe) 85%,transparent));box-shadow:0 0 25px var(--accent-glow,color-mix(in srgb,var(--blue,#4faafe) 35%,transparent))}
