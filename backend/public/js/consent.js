@@ -72,6 +72,7 @@
     if (document.getElementById("cookie-banner")) return;
     var box = document.createElement("aside");
     box.id = "cookie-banner";
+    box.tabIndex = -1; // so a click on the card keeps it highlighted
     box.setAttribute("aria-label", "Cookie choice");
     box.innerHTML = '<p>We use browser storage to keep you signed in and remember your settings. <a href="/cookies">Cookie details</a></p>' +
       '<button type="button" data-choice="all">Accept all</button><button type="button" data-choice="essential">Essential only</button>';
@@ -85,4 +86,14 @@
   document.addEventListener("click", function (e) {
     if (e.target.closest("[data-consent-reset]")) show();
   });
+  // the glow that follows the cursor or finger inside the cards (styled in consent.css)
+  function glow(e) {
+    var card = e.target.closest && e.target.closest("#cookie-banner, .legal-card");
+    if (!card) return;
+    var rect = card.getBoundingClientRect();
+    card.style.setProperty("--mx", (e.clientX - rect.left) + "px");
+    card.style.setProperty("--my", (e.clientY - rect.top) + "px");
+  }
+  document.addEventListener("pointermove", glow, { passive: true });
+  document.addEventListener("pointerdown", glow, { passive: true });
 })();
