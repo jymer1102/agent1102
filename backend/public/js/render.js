@@ -1515,7 +1515,7 @@
       fetch(`${BACKEND_URL}/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userToken}` },
-        body: JSON.stringify({ text: chunks[i] }),
+        body: JSON.stringify({ text: chunks[i], voiceId: localStorage.getItem("agent1102_voice") || undefined }),
       }).then(async (res) => {
         if (session !== ttsSession) return;
 
@@ -1566,10 +1566,11 @@
           stopTTS();
           toast("I couldn't read this aloud. Try tapping the button again.");
         });
-      }).catch(() => {
+      }).catch((err) => {
         // Network hiccup reaching our own server: fall back for this reply
         // without permanently giving up on server audio for next time.
         if (session !== ttsSession) return;
+        if (err && err.message) toast(err.message); // say why the voice changed
         speakWithBrowserVoice(btn, chunks.slice(i).join(" "), session);
       });
     };
