@@ -1372,10 +1372,23 @@
     return voicesReadyPromise;
   }
 
+  // Browsers don't report a voice's gender, so masculine voices are matched by name.
+  const MALE_VOICE = /\b(male|guy|andrew|brian|christopher|eric|roger|steffan|ryan|william|david|mark|george|daniel|alex|aaron|arthur|evan|nathan|tom|oliver)\b/i;
+  // Words that usually mark the smoother, less robotic voices.
+  const SMOOTH_VOICE = /natural|neural|premium|enhanced|online/i;
+
   function pickVoice(voices) {
-    const lang = navigator.language || "en-US";
-    return voices.find(v => v.lang === lang) || voices.find(v => v.lang && v.lang.slice(0, 2) === lang.slice(0, 2)) || voices.find(v => v.default) || voices[0] || null;
+    const lang = (navigator.language || "en-US").toLowerCase();
+    const langOf = v => String(v.lang || "").replace("_", "-").toLowerCase();
+    const score = v => (MALE_VOICE.test(v.name) ? 100 : 0) + (SMOOTH_VOICE.test(v.name) ? 10 : 0) +
+      (langOf(v) === lang ? 5 : 0) + (v.default ? 1 : 0);
+    const sameLang = voices.filter(v => langOf(v).slice(0, 2) === lang.slice(0, 2));
+    const pool = sameLang.length ? sameLang : voices;
+    return pool.slice().sort((x, y) => score(y) - score(x))[0] || null;
   }
+
+  // Ask for the voice list early, so it's ready by the first click.
+  if ("speechSynthesis" in window) speechSynthesis.getVoices();
 
   function speakableText(markdown) {
     // Swap each formula for spoken words BEFORE stripping markdown, using the
@@ -1596,6 +1609,8 @@
       try {
         if (voice) u.voice = voice;
         u.lang = (voice && voice.lang) || navigator.language || "en-US";
+        // No known masculine voice (common on Android): lower the pitch instead.
+        u.pitch = voice && MALE_VOICE.test(voice.name) ? 1 : 0.8;
       } catch (_) {
         // A stale or invalid voice reference must never break read-aloud entirely;
         // fall back to the browser's own default voice for this chunk.
