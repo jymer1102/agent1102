@@ -237,16 +237,35 @@ app.post("/edit-image", needUser, L.images, async (req, res) => {
 // configured, the client automatically falls back to the browser's own voice.
 const TTS_VOICE_ID = process.env.TTS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM"; // "Rachel", one of ElevenLabs' default voices
 const TTS_MODEL = process.env.TTS_MODEL || "eleven_flash_v2_5"; // low-latency model; good fit for a chat reply
+// The voices in the ElevenLabs account, for the picker in Settings. Personal voice clones are left out
+// so other signed-in people can't speak with them.
+app.get("/tts/voices", needUser, L.tts, async (req, res) => {
+  if (!process.env.ELEVENLABS_API_KEY) return res.json({ voices: [] });
+  try {
+    const response = await fetch("https://api.elevenlabs.io/v2/voices?page_size=100", { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY } });
+    if (!response.ok) { console.error("ElevenLabs voices:", response.status, await response.text()); return res.json({ voices: [] }); }
+    const { voices = [] } = await response.json();
+    res.json({ voices: voices
+      .filter(v => v.category !== "cloned" && !(v.category === "professional" && v.is_owner))
+      .map(v => ({ id: v.voice_id, name: v.name })) });
+  } catch (err) {
+    console.error(err);
+    res.json({ voices: [] });
+  }
+});
+
 app.post("/tts", needUser, L.tts, async (req, res) => {
-  const { text } = req.body;
+  const { text, voiceId } = req.body;
   if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "There's nothing to read aloud." });
   if (!process.env.ELEVENLABS_API_KEY) {
     // Not a user-facing failure: the client treats this as "not set up yet" and
     // quietly uses the browser's built-in voice instead.
     return res.status(501).json({ error: "tts_not_configured" });
   }
+  // Only a plain ID may go into the URL.
+  const voice = /^[A-Za-z0-9]{10,40}$/.test(voiceId || "") ? voiceId : TTS_VOICE_ID;
   try {
-    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${TTS_VOICE_ID}`, {
+    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -260,9 +279,10 @@ app.post("/tts", needUser, L.tts, async (req, res) => {
     if (!response.ok) {
       let detail = "";
       try { detail = (await response.json()).detail?.message || ""; } catch (_) {}
-      if (response.status === 401) { console.error("ElevenLabs: invalid API key"); return res.status(501).json({ error: "tts_not_configured" }); }
+      if (response.status === 401) { console.error("ElevenLabs 401:", detail); return res.status(501).json({ error: "tts_not_configured" }); }
       if (response.status === 429) return res.status(429).json({ error: "Read-aloud has used up its monthly quota. It'll fall back to your device's own voice for now." });
       console.error("ElevenLabs error:", response.status, detail);
+      if (response.status === 402) return res.status(500).json({ error: "That voice needs a paid ElevenLabs plan. Pick another in Settings." });
       return res.status(500).json({ error: "I couldn't read this aloud." });
     }
     res.setHeader("Content-Type", "audio/mpeg");
