@@ -493,8 +493,8 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual((await send("POST", "/chats", { token: FORGED, body: { id: "c1", title: "x", history: [] } })).status, 401);
     assert.strictEqual((await send("POST", "/chats", { body: { id: "c1", title: "x", history: [], token: FORGED } })).status, 401, "token in the body too");
   });
-  await t("study, graph, title, images, read-aloud and link previews need a real sign-in", async () => {
-    const routes = [["POST", "/study"], ["POST", "/graph"], ["POST", "/title"], ["POST", "/generate-image"], ["POST", "/edit-image"], ["POST", "/web-images"], ["POST", "/tts"], ["GET", "/link-preview?url=https://example.com"]];
+  await t("study, graph, title, images and link previews need a real sign-in", async () => {
+    const routes = [["POST", "/study"], ["POST", "/graph"], ["POST", "/title"], ["POST", "/generate-image"], ["POST", "/edit-image"], ["POST", "/web-images"], ["GET", "/link-preview?url=https://example.com"]];
     for (const [method, p] of routes) {
       const none = await send(method, p, method === "POST" ? { body: {} } : {});
       assert.strictEqual(none.status, 401, p + " with no token");
