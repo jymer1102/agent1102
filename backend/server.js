@@ -221,7 +221,6 @@ const L = {
   images: createLimiter({ windowMs: 10 * MIN, max: 10, key: personKey, message: slowDown("You've made a lot of image requests.") }),
   webImages: createLimiter({ windowMs: 10 * MIN, max: 20, key: personKey, message: slowDown("You've searched for a lot of pictures.") }),
   title: createLimiter({ windowMs: MIN, max: 30, key: personKey, message: slowDown("Too many requests.") }),
-  tts: createLimiter({ windowMs: MIN, max: 60, key: personKey, message: slowDown("Too many read-aloud requests.") }),
   chatBackground: createLimiter({ windowMs: 10 * MIN, max: 15, key: personKey, message: slowDown("You've changed your chat background a lot.") }),
   settings: createLimiter({ windowMs: 10 * MIN, max: 30, key: personKey, message: slowDown("You've changed your settings a lot. Please wait a few minutes.") }),
   // the admin panel: browsing is generous, asking the AI is not (each question is a paid AI call that reads a lot of chat text)
