@@ -1,30 +1,22 @@
-// Read-aloud voice picker (Settings > Personalization). The choice is saved in this browser.
+// Read-aloud voice picker (Settings > Personalization): lists this device's voices, best first.
+// The choice is saved in this browser. "Best available" lets the app choose.
 (() => {
   const select = document.getElementById("tts-voice");
-  const tab = document.getElementById("tab-personalization");
-  if (!select || !tab) return;
-  let loaded = false;
+  if (!select || !("speechSynthesis" in window)) return;
+  localStorage.removeItem("agent1102_voice_old");
 
-  async function load() {
-    if (loaded || !userToken) return;
-    loaded = true;
-    try {
-      const res = await fetch(`${BACKEND_URL}/tts/voices`, { headers: { "Authorization": `Bearer ${userToken}` } });
-      const { voices } = await res.json();
-      for (const v of voices) select.add(new Option(v.name, v.id));
-      const saved = localStorage.getItem("agent1102_voice");
-      if (voices.some(v => v.id === saved)) select.value = saved;
-      else localStorage.removeItem("agent1102_voice"); // that voice is gone from the account
-      if (!voices.length) loaded = false;
-    } catch (_) {
-      loaded = false; // try again next time the tab is opened
-    }
+  function fill() {
+    const voices = speechSynthesis.getVoices();
+    if (!voices.length || !window.rankedVoices) return;
+    while (select.options.length > 1) select.remove(1);
+    for (const v of window.rankedVoices(voices)) select.add(new Option(`${v.name} (${v.lang})`, v.voiceURI));
+    const saved = localStorage.getItem("agent1102_voice");
+    if (saved && [...select.options].some(o => o.value === saved)) select.value = saved;
+    else localStorage.removeItem("agent1102_voice"); // an old or removed choice
   }
 
-  tab.addEventListener("click", load);
-  // Settings can reopen straight onto this page, without a click on its tab.
-  select.addEventListener("pointerdown", load);
-  select.addEventListener("focus", load);
+  fill();
+  speechSynthesis.addEventListener("voiceschanged", fill);
   select.addEventListener("change", () => {
     if (select.value) localStorage.setItem("agent1102_voice", select.value);
     else localStorage.removeItem("agent1102_voice");
