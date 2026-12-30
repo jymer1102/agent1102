@@ -15,6 +15,8 @@
 // ============================================================
 "use strict";
 
+const { blockedCategory } = require("./blockedterms");
+
 const clean = (t, n) => String(t == null ? "" : t).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const httpsUrl = u => { try { const p = new URL(String(u)); return p.protocol === "https:" ? p.href : ""; } catch (_) { return ""; } };
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (_) { return ""; } };
@@ -24,9 +26,9 @@ const BRAVE_URL = () => process.env.BRAVE_IMAGES_URL || "https://api.search.brav
 const TAVILY_URL = () => process.env.TAVILY_API_URL || "https://api.tavily.com/search";
 const COMMONS_URL = () => process.env.COMMONS_API_URL || "https://commons.wikimedia.org/w/api.php";
 
-// Only Brave has a safe-search switch, so this is a small safety net in front of all of them
-const BLOCKED_QUERY = /(?!)/;
-const isBlockedQuery = q => BLOCKED_QUERY.test(String(q || ""));
+// Only Brave has a safe-search switch, so the word list (lib/blockedterms.js) is a safety net in front of all of them
+const isBlockedQuery = q => !!blockedCategory(q);
+const readable = u => { try { return decodeURIComponent(u); } catch (_) { return u; } };
 
 async function viaBrave(query, max, signal) {
   const url = `${BRAVE_URL()}?q=${encodeURIComponent(query)}&count=${Math.min(max * 2, 40)}&safesearch=strict`;
@@ -97,6 +99,8 @@ function normalize(raw, max) {
     seen.add(thumb);
     const page = httpsUrl(x.page);
     const url = httpsUrl(x.full) || thumb;
+    // the same word list for what came back: a harmless search can still find an explicit picture
+    if (isBlockedQuery(clean(x.title, 500)) || isBlockedQuery(readable(page)) || isBlockedQuery(readable(url))) continue;
     out.push({
       title: clean(x.title, 160),
       thumb, url, page,
