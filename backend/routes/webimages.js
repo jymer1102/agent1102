@@ -4,12 +4,15 @@
 
 module.exports = function registerWebImages(ctx) {
 const { app, needUser, L } = ctx;
-const { searchImages, isBlockedQuery } = require("../lib/imagesearch");
+const { searchImages } = require("../lib/imagesearch");
+const { blockedCategory } = require("../lib/blockedterms");
 
 app.post("/web-images", needUser, L.webImages, async (req, res) => {
   const query = typeof req.body.query === "string" ? req.body.query.replace(/\s+/g, " ").trim().slice(0, 200) : "";
   if (query.length < 2) return res.status(400).json({ error: "What should I look for? For example: /photos golden gate bridge" });
-  if (isBlockedQuery(query)) return res.status(400).json({ error: "I can't search for pictures of that." });
+  const blocked = blockedCategory(query);
+  if (blocked === "selfharm") return res.status(400).json({ error: "I won't search for pictures of that, but I'm concerned about you. If you're thinking about hurting yourself, please reach out now: in the US, call or text 988. Elsewhere, call your local emergency number or a crisis line. You don't have to handle this alone." });
+  if (blocked) return res.status(400).json({ error: "I can't search for pictures of that." });
   try {
     const found = await searchImages(query, { max: 12 });
     if (found.failed) return res.status(502).json({ error: "The picture search isn't working right now. Please try again in a moment." });
