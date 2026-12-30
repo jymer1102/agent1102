@@ -344,7 +344,21 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     reset();
     assert.deepStrictEqual((await img.searchImages(" a ")).images, []);
     assert.strictEqual(seen.length, 0);
-    // (Add your own checks for blocked and allowed searches here, once you have decided on the block list: see img.isBlockedQuery.)
+  });
+  await t("blocked searches are caught, including disguised spellings", () => {
+    for (const q of ["porn", "P0RN", "p.o.r.n", "p o r n", "pooorn", "p\u200born", "nudes", "freepornpics", "beheading video", "self-harm", "teen bikini", "12 year old in underwear"])
+      assert(img.isBlockedQuery(q), q);
+  });
+  await t("ordinary searches with look-alike words are not blocked", () => {
+    for (const q of ["golden gate bridge", "Essex coast", "Sussex", "cocktail", "peacock", "shiitake mushrooms", "assassin bug", "great tits", "Moby Dick cover", "baby shower cake", "kids playing football", "breast cancer ribbon", "Super Bowl 2026", "4k wallpaper"])
+      assert(!img.isBlockedQuery(q), q);
+  });
+  await t("results with a blocked word in the title or address are dropped", () => {
+    const out = img.normalize([
+      { thumb: "https://a/1.jpg", title: "Nude study" }, { thumb: "https://a/2.jpg", page: "https://a/wiki/File:Porn_set.jpg" },
+      { thumb: "https://a/3.jpg", title: "A bridge" },
+    ], 5);
+    assert.deepStrictEqual(out.map(i => i.thumb), ["https://a/3.jpg"]);
   });
   await t("normalize keeps only https, removes repeats, caps the count, and falls back to the thumbnail for the full-size link", () => {
     const out = img.normalize([
