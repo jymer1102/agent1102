@@ -350,6 +350,15 @@ const IMAGES = q => ({ status: 200, json: { query: q, provider: "Wikimedia Commo
     assert.strictEqual(app.w.document.querySelectorAll(".web-gallery-block").length, 1, "still one gallery, not two");
     assert.strictEqual(app.peek("history.length"), 3, "greeting + your command + one result");
   }));
+  await t("shows ten pictures, and a spare takes the place of one that won't load", () => withApp({}, async app => {
+    const images = Array.from({ length: 14 }, (_, i) => ({ title: "P" + i, thumb: `https://x.example/${i}.jpg` }));
+    app.w.addHistoryMsg({ role: "assistant", content: "x", webImages: { query: "q", images } }, 1);
+    const shown = () => [...app.w.document.querySelectorAll(".web-image img")];
+    assert.strictEqual(shown().length, 10);
+    shown()[2].dispatchEvent(new app.w.Event("error"));
+    assert.strictEqual(shown().length, 10);
+    assert.strictEqual(shown()[2].alt, "P10", "the spare goes in the same spot");
+  }));
   await t("a picture that won't load disappears; if none load, the gallery says so", () => withApp({ routes: { "/web-images": b => IMAGES(b.query) } }, async app => {
     await app.send("/photos golden gate bridge");
     const imgs = [...app.w.document.querySelectorAll(".web-image img")];
