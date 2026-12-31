@@ -805,9 +805,12 @@ textarea::-moz-selection, input::-moz-selection { background:#4faafe; color:#0a0
 /* ============================================================
    Pictures from the web (/photos)
    ============================================================ */
-.web-gallery-block { margin:0.25rem 0 0.5rem; max-width:760px; }
+/* Full width of the chat; on short screens it narrows so both rows of five still fit in view */
+.web-gallery-block { container-type:inline-size; width:100%; max-width:max(560px, calc(230vh - 360px)); margin:0.25rem 0 0.5rem; }
 .web-gallery-head { font-weight:600; margin:0 0 0.6rem; }
-.web-gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.6rem; }
+/* Ten pictures: 2 across on a narrow screen, 5 across otherwise, so there is never a ragged last row */
+.web-gallery { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0.6rem; }
+@container (min-width:560px) { .web-gallery { grid-template-columns:repeat(5, minmax(0, 1fr)); } }
 .web-image { margin:0; display:flex; flex-direction:column; border-radius:12px; overflow:hidden; background:var(--card-bg); border:1px solid var(--card-border); }
 .web-image-link { display:block; aspect-ratio:4 / 3; background:var(--card-inset); }
 .web-image-link img { display:block; width:100%; height:100%; object-fit:cover; }
