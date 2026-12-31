@@ -14,7 +14,7 @@ app.post("/web-images", needUser, L.webImages, async (req, res) => {
   if (blocked === "selfharm") return res.status(400).json({ error: "I won't search for pictures of that, but I'm concerned about you. If you're thinking about hurting yourself, please reach out now: in the US, call or text 988. Elsewhere, call your local emergency number or a crisis line. You don't have to handle this alone." });
   if (blocked) return res.status(400).json({ error: "I can't search for pictures of that." });
   try {
-    const found = await searchImages(query, { max: 12 });
+    const found = await searchImages(query, { max: 24, want: 10 });
     if (found.failed) return res.status(502).json({ error: "The picture search isn't working right now. Please try again in a moment." });
     res.json({ query, provider: found.label, images: found.images });
   } catch (err) {
