@@ -302,10 +302,10 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     const r = await img.searchImages("brave first one");
     process.env.BRAVE_API_KEY = "";
     assert.strictEqual(r.provider, "brave");
-    assert.strictEqual(seen.length, 1, "no need to ask anyone else");
+    assert.deepStrictEqual(seen.map(s => s.path), ["/brave", "/commons"], "too few from Brave, so it is topped up");
     assert.strictEqual(seen[0].headers["x-subscription-token"], "brave-key");
     assert.strictEqual(seen[0].query.safesearch, "strict");
-    assert.strictEqual(r.images.length, 1, "http:// pictures, repeats and entries without a thumbnail are dropped");
+    assert.strictEqual(r.images.length, 3, "http:// pictures, repeats and entries without a thumbnail are dropped");
     assert.deepStrictEqual(r.images[0], { title: "Bridge one", thumb: "https://imgs.search.brave.com/t1", url: "https://site.example/full1.jpg", page: "https://site.example/page1", source: "site.example" }, "HTML tags are removed from titles");
   });
   await t("Tavily's two image shapes both work, and a javascript: address is never passed on", async () => {
@@ -315,7 +315,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log("  ok   " +
     assert.strictEqual(r.provider, "tavily");
     assert.strictEqual(seen[0].body.include_images, true); assert.strictEqual(seen[0].body.include_image_descriptions, true);
     assert.strictEqual(seen[0].headers.authorization, "Bearer tav-key");
-    assert.deepStrictEqual(r.images.map(i => [i.title, i.thumb]), [["", "https://cdn.example/a.jpg"], ["A described picture", "https://cdn.example/b.jpg"]]);
+    assert.deepStrictEqual(r.images.slice(0, 2).map(i => [i.title, i.thumb]), [["", "https://cdn.example/a.jpg"], ["A described picture", "https://cdn.example/b.jpg"]]);
     assert.strictEqual(r.images[0].source, "cdn.example");
   });
   await t("a provider that fails, or finds nothing, hands over to the next one (Brave -> Tavily -> Commons)", async () => {
