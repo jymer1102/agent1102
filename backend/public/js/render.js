@@ -712,6 +712,8 @@
     try { const p = new URL(String(u)); return p.protocol === "https:" ? p.href : ""; } catch (_) { return ""; }
   }
 
+  const WEB_IMAGES_SHOWN = 10; // anything past this is a spare, used when a picture won't load
+
   function cleanWebImages(data) {
     if (!data || !Array.isArray(data.images)) return null;
     const images = data.images.slice(0, 24).map(x => x && typeof x === "object" ? {
@@ -725,7 +727,7 @@
     const d = cleanWebImages(data);
     if (!d) return "";
     const md = u => u.replace(/\(/g, "%28").replace(/\)/g, "%29");
-    const lines = d.images.map((x, i) => {
+    const lines = d.images.slice(0, WEB_IMAGES_SHOWN).map((x, i) => {
       const label = (x.title || x.source || "Picture").replace(/[\[\]\r\n]+/g, " ").trim();
       const link = x.page || x.url;
       return `${i + 1}. [${label}](${md(link)})` + (x.source ? ` (${x.source})` : "");
@@ -741,7 +743,8 @@
     head.textContent = `Pictures from the web for \u201c${d.query}\u201d`;
     const grid = el("div", "web-gallery");
 
-    d.images.forEach(x => {
+    const spares = d.images.slice(WEB_IMAGES_SHOWN);
+    const makeCard = x => {
       const card = el("figure", "web-image");
       const link = el("a", "web-image-link");
       link.href = x.url || x.thumb;
@@ -754,6 +757,8 @@
       img.setAttribute("decoding", "async");
       img.setAttribute("referrerpolicy", "no-referrer"); // don't tell the picture's host which site is showing it
       img.addEventListener("error", () => {
+        const next = spares.shift();
+        if (next) { card.replaceWith(makeCard(next)); return; }
         card.remove();
         if (!grid.children.length) { grid.remove(); head.textContent = "None of those pictures would load. Try /photos again, or different words."; }
       });
@@ -778,8 +783,9 @@
         cap.appendChild(src);
       }
       card.append(link, cap);
-      grid.appendChild(card);
-    });
+      return card;
+    };
+    d.images.slice(0, WEB_IMAGES_SHOWN).forEach(x => grid.appendChild(makeCard(x)));
 
     const note = el("div", "web-gallery-note");
     note.textContent = "These pictures belong to their owners. Open the source to see the credit and licence." + (d.provider ? ` Found with ${d.provider}.` : "");
