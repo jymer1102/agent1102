@@ -60,7 +60,7 @@ async function viaTavily(query, max, signal) {
 async function viaCommons(query, max, signal) {
   const params = new URLSearchParams({
     action: "query", format: "json", formatversion: "2", generator: "search",
-    gsrsearch: "filetype:bitmap " + query, gsrnamespace: "6", gsrlimit: String(Math.min(max * 2, 30)),
+    gsrsearch: "filetype:bitmap " + query, gsrnamespace: "6", gsrlimit: String(Math.min(max * 2, 50)),
     prop: "imageinfo", iiprop: "url|mime", iiurlwidth: "640",
   });
   const r = await fetch(`${COMMONS_URL()}?${params}`, {
@@ -116,7 +116,8 @@ const CACHE_MS = 10 * 60 * 1000;
 
 // -> { provider, label, images: [{ title, thumb, url, page, source }], failed }
 //    failed is true when every provider that was tried had a problem (as opposed to "nothing found")
-async function searchImages(query, { max = 12, timeoutMs = 7000 } = {}) {
+// A provider that finds fewer than `want` is topped up from the next one, so the gallery can be filled.
+async function searchImages(query, { max = 24, want = 10, timeoutMs = 7000 } = {}) {
   query = clean(query, 200);
   if (query.length < 2) return { provider: null, label: "", images: [], failed: false };
 
@@ -126,20 +127,28 @@ async function searchImages(query, { max = 12, timeoutMs = 7000 } = {}) {
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.result;
 
   let errors = 0;
+  let raw = [], images = [];
+  const used = [];
   for (const name of order) {
     try {
-      const images = normalize(await PROVIDERS[name].run(query, max, AbortSignal.timeout(timeoutMs)), max);
-      if (!images.length) continue;
-      const result = { provider: name, label: PROVIDERS[name].label, images, failed: false };
-      cache.set(key, { at: Date.now(), result });
-      if (cache.size > 200) cache.delete(cache.keys().next().value);
-      return result;
+      raw = raw.concat(await PROVIDERS[name].run(query, max, AbortSignal.timeout(timeoutMs)));
+      const merged = normalize(raw, max); // one pass over everything, so repeats between providers are dropped too
+      if (merged.length > images.length) used.push(name);
+      images = merged;
+      if (images.length >= want) break;
     } catch (e) {
       errors++;
       console.warn(`Image search (${name}) failed:`, e && e.message ? e.message : e, e && e.cause ? "(" + (e.cause.code || e.cause.message) + ")" : "");
     }
   }
-  return { provider: null, label: "", images: [], failed: errors > 0 && errors === order.length };
+  if (!images.length) return { provider: null, label: "", images: [], failed: errors > 0 && errors === order.length };
+  const result = { provider: used[0], label: used.map(n => PROVIDERS[n].label).join(" and "), images, failed: false };
+  // a short result caused by a provider having a problem isn't remembered, so the next try can fill it
+  if (!errors || images.length >= want) {
+    cache.set(key, { at: Date.now(), result });
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+  }
+  return result;
 }
 
 module.exports = { searchImages, isBlockedQuery, normalize, PROVIDERS };
